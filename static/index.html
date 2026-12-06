@@ -619,6 +619,45 @@
       z-index: 4;
     }
 
+    .piece-anim-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 25;
+      overflow: hidden;
+    }
+
+    .piece-anim-ghost {
+      position: absolute;
+      top: 0;
+      left: 0;
+      display: grid;
+      place-items: center;
+      pointer-events: none;
+      will-change: transform;
+      transition: transform 190ms cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .piece-anim-ghost .piece {
+      width: 84%;
+      height: 84%;
+      transition: none;
+    }
+
+    .piece-anim-ghost .piece.white svg {
+      filter: drop-shadow(0 2.5px 4px rgba(0, 0, 0, 0.38));
+    }
+
+    .piece-anim-ghost .piece.black svg {
+      filter:
+        drop-shadow(0 0 1.4px rgba(255, 255, 255, 0.4))
+        drop-shadow(0 2.5px 4px rgba(0, 0, 0, 0.36));
+    }
+
+    .piece.anim-hidden {
+      visibility: hidden;
+    }
+
     .sq {
       position: relative;
       display: grid;
@@ -1342,6 +1381,9 @@
         opacity: 1;
         transform: none;
       }
+      .piece-anim-ghost {
+        transition: none;
+      }
     }
 
     .tree-node {
@@ -1549,6 +1591,7 @@
         <div class="board-wrap">
           <div class="board" id="board"></div>
           <svg class="arrow-layer" id="arrowLayer" viewBox="0 0 800 800" aria-hidden="true"></svg>
+          <div class="piece-anim-layer" id="pieceAnimLayer" aria-hidden="true"></div>
         </div>
 
         <div class="controls-bar">
@@ -1832,6 +1875,7 @@
     const boardEl = document.getElementById("board");
     const boardCard = document.getElementById("boardCard");
     const arrowLayer = document.getElementById("arrowLayer");
+    const pieceAnimLayer = document.getElementById("pieceAnimLayer");
     const mimiBar = document.getElementById("mimiBar");
     const mimiAvatar = document.getElementById("mimiAvatar");
     const mimiSpeech = document.getElementById("mimiSpeech");
@@ -2142,7 +2186,134 @@
       arrowLayer.innerHTML = svgParts.join("");
     }
 
-    function renderBoard() {
+    const PIECE_ANIM_FALLBACK_MS = 260;
+    const CASTLE_ROOK_MOVES = {
+      e1g1: { from: "h1", to: "f1" },
+      e1c1: { from: "a1", to: "d1" },
+      e8g8: { from: "h8", to: "f8" },
+      e8c8: { from: "a8", to: "d8" },
+    };
+    let activePieceAnims = [];
+
+    function prefersReducedMotion() {
+      return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    }
+
+    function cancelPieceAnimations() {
+      if (activePieceAnims.length) {
+        for (const anim of activePieceAnims) {
+          if (anim.rafId !== null) cancelAnimationFrame(anim.rafId);
+          if (anim.timerId !== null) clearTimeout(anim.timerId);
+          if (anim.ghost && anim.ghost.parentNode) anim.ghost.remove();
+          if (anim.targetPieceEl) anim.targetPieceEl.classList.remove("anim-hidden");
+        }
+        activePieceAnims = [];
+      }
+      if (pieceAnimLayer) {
+        pieceAnimLayer.innerHTML = "";
+      }
+      boardEl.querySelectorAll(".piece.anim-hidden").forEach((el) => {
+        el.classList.remove("anim-hidden");
+      });
+    }
+
+    function animateMovePieces(uci, pieces) {
+      if (!uci || uci.length < 4 || !pieceAnimLayer || prefersReducedMotion()) return;
+      const fromSq = uci.slice(0, 2);
+      const toSq = uci.slice(2, 4);
+      const mainPiece = pieces[toSq];
+      if (!mainPiece) return;
+
+      const slides = [{ from: fromSq, to: toSq, piece: mainPiece }];
+      if (mainPiece === "K" || mainPiece === "k") {
+        const castleRook = CASTLE_ROOK_MOVES[fromSq + toSq];
+        if (castleRook && pieces[castleRook.to]) {
+          const rookPiece = pieces[castleRook.to];
+          if (rookPiece === "R" || rookPiece === "r") {
+            slides.push({ from: castleRook.from, to: castleRook.to, piece: rookPiece });
+          }
+        }
+      }
+
+      const layerRect = pieceAnimLayer.getBoundingClientRect();
+      if (!layerRect.width || !layerRect.height) return;
+
+      for (const slide of slides) {
+        const fromEl = boardEl.querySelector(`.sq[data-sq="${slide.from}"]`);
+        const toEl = boardEl.querySelector(`.sq[data-sq="${slide.to}"]`);
+        if (!fromEl || !toEl) continue;
+
+        const targetPieceEl = toEl.querySelector(".piece");
+        if (!targetPieceEl) continue;
+
+        const fromRect = fromEl.getBoundingClientRect();
+        const toRect = toEl.getBoundingClientRect();
+        const startX = fromRect.left - layerRect.left;
+        const startY = fromRect.top - layerRect.top;
+        const dx = toRect.left - fromRect.left;
+        const dy = toRect.top - fromRect.top;
+
+        if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+
+        targetPieceEl.classList.add("anim-hidden");
+
+        const ghost = document.createElement("div");
+        ghost.className = "piece-anim-ghost";
+        ghost.style.width = `${fromRect.width}px`;
+        ghost.style.height = `${fromRect.height}px`;
+        ghost.style.left = `${startX}px`;
+        ghost.style.top = `${startY}px`;
+        ghost.style.transform = "translate3d(0, 0, 0)";
+
+        const isWhite = slide.piece === slide.piece.toUpperCase();
+        const pe = document.createElement("span");
+        pe.className = "piece " + (isWhite ? "white" : "black");
+        pe.innerHTML = PIECE_SVGS[slide.piece] || "";
+        ghost.appendChild(pe);
+        pieceAnimLayer.appendChild(ghost);
+
+        const anim = {
+          ghost,
+          targetPieceEl,
+          rafId: null,
+          timerId: null,
+          done: false,
+        };
+
+        const finish = () => {
+          if (anim.done) return;
+          anim.done = true;
+          if (anim.rafId !== null) {
+            cancelAnimationFrame(anim.rafId);
+            anim.rafId = null;
+          }
+          if (anim.timerId !== null) {
+            clearTimeout(anim.timerId);
+            anim.timerId = null;
+          }
+          if (ghost.parentNode) ghost.remove();
+          targetPieceEl.classList.remove("anim-hidden");
+          activePieceAnims = activePieceAnims.filter((a) => a !== anim);
+        };
+
+        ghost.addEventListener("transitionend", (ev) => {
+          if (ev.propertyName === "transform") finish();
+        });
+
+        ghost.getBoundingClientRect();
+        anim.rafId = requestAnimationFrame(() => {
+          anim.rafId = null;
+          if (anim.done) return;
+          ghost.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+        });
+
+        anim.timerId = setTimeout(finish, PIECE_ANIM_FALLBACK_MS);
+        activePieceAnims.push(anim);
+      }
+    }
+
+    function renderBoard(animateUci = null) {
+      cancelPieceAnimations();
       const pieces = parseFenBoard(state.fen);
       const legalFromSelected = state.selectedSq
         ? state.legalMoves.filter((m) => m.from === state.selectedSq)
@@ -2165,6 +2336,7 @@
 
           const sqEl = document.createElement("div");
           sqEl.className = "sq " + (isLight ? "light" : "dark");
+          sqEl.dataset.sq = sq;
           if (state.lastMove && (sq === state.lastMove.slice(0, 2) || sq === state.lastMove.slice(2, 4))) {
             sqEl.classList.add("last-move");
           }
@@ -2218,6 +2390,10 @@
       undoBtn.disabled = !canUndo;
 
       renderArrows();
+
+      if (animateUci) {
+        animateMovePieces(animateUci, pieces);
+      }
     }
 
     function renderMovesLog() {
@@ -2693,16 +2869,48 @@
       });
     }
 
-    async function syncState() {
+    const RETRYABLE_HTTP_STATUSES = new Set([502, 503, 504]);
+
+    function sleep(ms) {
+      return new Promise((resolve) => setTimeout(resolve, ms));
+    }
+
+    async function fetchJsonWithRetry(url, options, { retries = 2, delayMs = 600, shouldAbort = null } = {}) {
+      for (let attempt = 0; attempt <= retries; attempt++) {
+        if (shouldAbort && shouldAbort()) return null;
+        try {
+          const res = await fetch(url, options);
+          if (res.ok) {
+            return await res.json();
+          }
+          const retryable = RETRYABLE_HTTP_STATUSES.has(res.status);
+          if (!retryable || attempt >= retries) {
+            throw new Error(`HTTP ${res.status}`);
+          }
+        } catch (err) {
+          const isNetworkError = err instanceof TypeError;
+          if (!isNetworkError || attempt >= retries) {
+            throw err;
+          }
+        }
+        if (shouldAbort && shouldAbort()) return null;
+        await sleep(delayMs * (attempt + 1));
+      }
+      throw new Error("Request failed");
+    }
+
+    async function syncState(animateUci = null) {
       const seq = ++state.requestSeq;
-      const res = await fetch("/api/state", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ moves: state.moves }),
-      });
-      if (!res.ok) throw new Error(`State error ${res.status}`);
-      const data = await res.json();
-      if (seq !== state.requestSeq) return false;
+      const data = await fetchJsonWithRetry(
+        "/api/state",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ moves: state.moves }),
+        },
+        { retries: 2, delayMs: 600, shouldAbort: () => seq !== state.requestSeq }
+      );
+      if (!data || seq !== state.requestSeq) return false;
       state.fen = data.fen;
       state.turn = data.turn;
       state.status = data.status;
@@ -2710,7 +2918,7 @@
       state.inCheck = data.in_check;
       state.legalMoves = data.legal_moves || [];
       state.sanHistory = data.san_history || [];
-      renderBoard();
+      renderBoard(animateUci);
       renderMovesLog();
       return true;
     }
@@ -2720,26 +2928,35 @@
       const seq = ++state.requestSeq;
       state.busy = true;
       setThinkingUI(true);
-      renderBoard();
+      if (state.selectedSq) {
+        state.selectedSq = null;
+        renderBoard();
+      } else {
+        undoBtn.disabled = true;
+      }
+      let mimiMovedUci = null;
       try {
         const mimiColor = state.humanColor === "white" ? "black" : "white";
-        const res = await fetch("/api/move", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            moves: state.moves,
-            mimi_color: mimiColor,
-            loops: state.loops,
-            temp: state.temp,
-            depth: state.searchDepth,
-            beam: state.beam,
-          }),
-        });
-        if (!res.ok) throw new Error(`Move error ${res.status}`);
-        const data = await res.json();
-        if (seq !== state.requestSeq) return;
+        const data = await fetchJsonWithRetry(
+          "/api/move",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              moves: state.moves,
+              mimi_color: mimiColor,
+              loops: state.loops,
+              temp: state.temp,
+              depth: state.searchDepth,
+              beam: state.beam,
+            }),
+          },
+          { retries: 2, delayMs: 600, shouldAbort: () => seq !== state.requestSeq }
+        );
+        if (!data || seq !== state.requestSeq) return;
 
         if (data.uci) {
+          mimiMovedUci = data.uci;
           state.moves.push(data.uci);
           state.lastMove = data.uci;
           state.mimiLastMove = data.uci;
@@ -2783,7 +3000,7 @@
         if (seq === state.requestSeq) {
           state.busy = false;
           setThinkingUI(false);
-          renderBoard();
+          renderBoard(mimiMovedUci);
           renderMovesLog();
         }
       }
@@ -2803,7 +3020,7 @@
         state.moves.push(uci);
         state.lastMove = uci;
         state.mimiLastMove = null;
-        const ok = await syncState();
+        const ok = await syncState(uci);
         if (!ok) return;
         const lastSan = state.sanHistory[state.sanHistory.length - 1] || uci;
         reactToHumanMove(lastSan);
@@ -2834,6 +3051,7 @@
       }
       if (!pliesToPop) return;
 
+      cancelPieceAnimations();
       state.moves = state.moves.slice(0, state.moves.length - pliesToPop);
       state.selectedSq = null;
       state.lastMove = state.moves.length ? state.moves[state.moves.length - 1] : null;
@@ -2915,6 +3133,7 @@
     }
 
     async function startNewGame(humanColor = state.humanColor) {
+      cancelPieceAnimations();
       state.humanColor = humanColor;
       state.flipped = humanColor === "black";
       state.moves = [];
