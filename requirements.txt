@@ -1,0 +1,4 @@
+# CPU-only torch is installed from https://download.pytorch.org/whl/cpu in Dockerfile / local setup.
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+python-chess>=1.999

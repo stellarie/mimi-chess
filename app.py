@@ -1,0 +1,1059 @@
+"""FastAPI server for Mimi-Chess (Decision Transformer chess bot)."""
+
+from __future__ import annotations
+
+import os
+import random
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Literal
+
+import chess
+import torch
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from chess_vocab import (
+    BLACK_WIN_ID,
+    BOS_ID,
+    ID_TO_MOVE,
+    MOVE_TO_ID,
+    VOCAB_SIZE,
+    WHITE_WIN_ID,
+    encode_fen_prompt,
+    legal_move_ids,
+)
+from model_infer import Decoder, load_checkpoint
+
+BASE_DIR = Path(__file__).resolve().parent
+STATIC_DIR = BASE_DIR / "static"
+DEFAULT_MODEL_PATH = Path(os.environ.get("MIMI_MODEL_PATH", str(BASE_DIR / "model.pt")))
+
+
+class _RuntimeState:
+    model: Decoder | None = None
+    meta: dict[str, Any] = {}
+    model_path: Path = DEFAULT_MODEL_PATH
+
+
+state = _RuntimeState()
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if state.model_path.is_file():
+        try:
+            model, meta = load_checkpoint(state.model_path, device="cpu")
+            state.model = model
+            state.meta = meta
+            print(
+                f"[mimi-chess] Loaded model from {state.model_path} "
+                f"(mode={meta.get('mode', 'uci')}, params={meta.get('params')}, step={meta.get('step')})",
+                flush=True,
+            )
+        except Exception as exc:
+            print(f"[mimi-chess] Failed to load {state.model_path}: {exc}. Running in demo mode.", flush=True)
+            state.model = None
+    else:
+        print(
+            f"[mimi-chess] No model checkpoint at {state.model_path}. Running in random-legal-move demo mode.",
+            flush=True,
+        )
+    yield
+
+
+app = FastAPI(title="Mimi-Chess", lifespan=lifespan)
+if STATIC_DIR.is_dir():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+class BoardRequest(BaseModel):
+    moves: list[str] = Field(default_factory=list)
+
+
+class MoveRequest(BaseModel):
+    moves: list[str] = Field(default_factory=list)
+    mimi_color: Literal["white", "black"] = "black"
+    loops: int = Field(default=4, ge=1, le=12)
+    temp: float = Field(default=0.3, ge=0.0, le=2.0)
+    depth: int = Field(default=0, ge=0, le=10)
+    beam: int = Field(default=3, ge=1, le=8)
+
+
+_PIECE_VALUES: dict[int, float] = {
+    chess.PAWN: 100.0,
+    chess.KNIGHT: 320.0,
+    chess.BISHOP: 330.0,
+    chess.ROOK: 500.0,
+    chess.QUEEN: 900.0,
+}
+
+# Simplified Piece-Square Tables (centipawns, visual rank 8 -> rank 1).
+# For White: index = sq ^ 56 (chess.square_mirror). For Black: index = sq.
+_PST_PAWN: tuple[float, ...] = (
+      0,   0,   0,   0,   0,   0,   0,   0,
+     50,  50,  50,  50,  50,  50,  50,  50,
+     10,  10,  20,  30,  30,  20,  10,  10,
+      5,   5,  10,  25,  25,  10,   5,   5,
+      0,   0,   0,  20,  20,   0,   0,   0,
+      5,  -5, -10,   0,   0, -10,  -5,   5,
+      5,  10,  10, -20, -20,  10,  10,   5,
+      0,   0,   0,   0,   0,   0,   0,   0,
+)
+_PST_KNIGHT: tuple[float, ...] = (
+    -50, -40, -30, -30, -30, -30, -40, -50,
+    -40, -20,   0,   0,   0,   0, -20, -40,
+    -30,   0,  10,  15,  15,  10,   0, -30,
+    -30,   5,  15,  20,  20,  15,   5, -30,
+    -30,   0,  15,  20,  20,  15,   0, -30,
+    -30,   5,  10,  15,  15,  10,   5, -30,
+    -40, -20,   0,   5,   5,   0, -20, -40,
+    -50, -40, -30, -30, -30, -30, -40, -50,
+)
+_PST_BISHOP: tuple[float, ...] = (
+    -20, -10, -10, -10, -10, -10, -10, -20,
+    -10,   0,   0,   0,   0,   0,   0, -10,
+    -10,   0,   5,  10,  10,   5,   0, -10,
+    -10,   5,   5,  10,  10,   5,   5, -10,
+    -10,   0,  10,  10,  10,  10,   0, -10,
+    -10,  10,  10,  10,  10,  10,  10, -10,
+    -10,   5,   0,   0,   0,   0,   5, -10,
+    -20, -10, -10, -10, -10, -10, -10, -20,
+)
+_PST_ROOK: tuple[float, ...] = (
+      0,   0,   0,   0,   0,   0,   0,   0,
+      5,  10,  10,  10,  10,  10,  10,   5,
+     -5,   0,   0,   0,   0,   0,   0,  -5,
+     -5,   0,   0,   0,   0,   0,   0,  -5,
+     -5,   0,   0,   0,   0,   0,   0,  -5,
+     -5,   0,   0,   0,   0,   0,   0,  -5,
+     -5,   0,   0,   0,   0,   0,   0,  -5,
+      0,   0,   0,   5,   5,   0,   0,   0,
+)
+_PST_QUEEN: tuple[float, ...] = (
+    -20, -10, -10,  -5,  -5, -10, -10, -20,
+    -10,   0,   0,   0,   0,   0,   0, -10,
+    -10,   0,   5,   5,   5,   5,   0, -10,
+     -5,   0,   5,   5,   5,   5,   0,  -5,
+      0,   0,   5,   5,   5,   5,   0,  -5,
+    -10,   5,   5,   5,   5,   5,   0, -10,
+    -10,   0,   5,   0,   0,   0,   0, -10,
+    -20, -10, -10,  -5,  -5, -10, -10, -20,
+)
+_PST_KING_MG: tuple[float, ...] = (
+    -30, -40, -40, -50, -50, -40, -40, -30,
+    -30, -40, -40, -50, -50, -40, -40, -30,
+    -30, -40, -40, -50, -50, -40, -40, -30,
+    -30, -40, -40, -50, -50, -40, -40, -30,
+    -20, -30, -30, -40, -40, -30, -30, -20,
+    -10, -20, -20, -20, -20, -20, -20, -10,
+     20,  20,   0,   0,   0,   0,  20,  20,
+     20,  30,  10,   0,   0,  10,  30,  20,
+)
+_PST_KING_EG: tuple[float, ...] = (
+    -50, -40, -30, -20, -20, -30, -40, -50,
+    -30, -20, -10,   0,   0, -10, -20, -30,
+    -30, -10,  20,  30,  30,  20, -10, -30,
+    -30, -10,  30,  40,  40,  30, -10, -30,
+    -30, -10,  30,  40,  40,  30, -10, -30,
+    -30, -10,  20,  30,  30,  20, -10, -30,
+    -30, -30,   0,   0,   0,   0, -30, -30,
+    -50, -30, -30, -30, -30, -30, -30, -50,
+)
+_PST_BY_TYPE: tuple[tuple[int, float, tuple[float, ...]], ...] = (
+    (chess.PAWN, 100.0, _PST_PAWN),
+    (chess.KNIGHT, 320.0, _PST_KNIGHT),
+    (chess.BISHOP, 330.0, _PST_BISHOP),
+    (chess.ROOK, 500.0, _PST_ROOK),
+    (chess.QUEEN, 900.0, _PST_QUEEN),
+)
+_ROOT_PRIOR_TIEBREAK_CP = 25.0
+
+
+def _policy_logits(
+    board: chess.Board,
+    move_history: list[str],
+    mimi_color: str,
+    loops: int,
+) -> tuple[list[int], torch.Tensor]:
+    """Run Mimi's neural policy on ``board`` and return (legal_ids, legal_logits)."""
+    assert state.model is not None
+    legal_ids = legal_move_ids(board)
+    if state.meta.get("mode") == "fen":
+        seq = encode_fen_prompt(board)
+    else:
+        outcome_id = WHITE_WIN_ID if mimi_color == "white" else BLACK_WIN_ID
+        move_ids = [MOVE_TO_ID[m.strip().lower()] for m in move_history]
+        max_moves = max(0, state.model.cfg.ctx - 2)
+        if len(move_ids) > max_moves:
+            move_ids = move_ids[-max_moves:]
+        seq = [BOS_ID, outcome_id, *move_ids]
+    ids = torch.tensor([seq], dtype=torch.long)
+    with torch.no_grad():
+        logits = state.model(ids, n_loops=loops)[0, -1].float()
+    legal_tensor = torch.tensor(legal_ids, dtype=torch.long)
+    return legal_ids, logits.index_select(0, legal_tensor)
+
+
+def _eval_static(board: chess.Board) -> float:
+    """Fast O(pieces) material + Piece-Square Table eval from side-to-move's perspective (cp)."""
+    score = 0.0
+    non_pawn_mat = 0.0
+    for pt, val, pst in _PST_BY_TYPE:
+        w_sqs = board.pieces(pt, chess.WHITE)
+        b_sqs = board.pieces(pt, chess.BLACK)
+        if pt != chess.PAWN:
+            non_pawn_mat += val * (len(w_sqs) + len(b_sqs))
+        for sq in w_sqs:
+            score += val + pst[sq ^ 56]
+        for sq in b_sqs:
+            score -= val + pst[sq]
+
+    eg_weight = max(0.0, min(1.0, 1.0 - non_pawn_mat / 4800.0))
+    mg_weight = 1.0 - eg_weight
+    wk_sq = board.king(chess.WHITE)
+    if wk_sq is not None:
+        w_idx = wk_sq ^ 56
+        score += mg_weight * _PST_KING_MG[w_idx] + eg_weight * _PST_KING_EG[w_idx]
+    bk_sq = board.king(chess.BLACK)
+    if bk_sq is not None:
+        score -= mg_weight * _PST_KING_MG[bk_sq] + eg_weight * _PST_KING_EG[bk_sq]
+
+    return score if board.turn == chess.WHITE else -score
+
+
+def _eval_leaf(board: chess.Board, ply: int = 0) -> float:
+    """Evaluate a board (terminal + static) from side-to-move's perspective (centipawns)."""
+    if board.is_checkmate():
+        return -10000.0 + float(ply)
+    if (
+        board.is_stalemate()
+        or board.is_insufficient_material()
+        or board.can_claim_fifty_moves()
+        or board.can_claim_threefold_repetition()
+        or board.is_game_over()
+    ):
+        return 0.0
+    return _eval_static(board)
+
+
+def _mvv_lva_score(board: chess.Board, mv: chess.Move) -> float:
+    """MVV-LVA tactical move ordering score (higher = search earlier)."""
+    if board.is_en_passant(mv):
+        victim = 100.0
+    else:
+        v_pt = board.piece_type_at(mv.to_square)
+        victim = _PIECE_VALUES.get(v_pt, 0.0) if v_pt is not None else 0.0
+    promo = 800.0 if mv.promotion == chess.QUEEN else 0.0
+    a_pt = board.piece_type_at(mv.from_square)
+    attacker = _PIECE_VALUES.get(a_pt, 1000.0) if a_pt is not None else 1000.0
+    return 10.0 * (victim + promo) - attacker
+
+
+def _quiesce(
+    board: chess.Board,
+    alpha: float,
+    beta: float,
+    ply: int,
+    qply: int = 0,
+    max_qply: int = 6,
+) -> float:
+    """Pure python-chess quiescence search (zero NN calls) to eliminate horizon blunders."""
+    if board.is_insufficient_material() or board.halfmove_clock >= 100:
+        return 0.0
+
+    in_check = board.is_check()
+    if in_check:
+        evasions = list(board.legal_moves)
+        if not evasions:
+            return -10000.0 + float(ply)
+        if qply >= max_qply:
+            return _eval_static(board)
+        evasions.sort(
+            key=lambda mv: _mvv_lva_score(board, mv)
+            if (board.is_capture(mv) or mv.promotion == chess.QUEEN)
+            else -1e6,
+            reverse=True,
+        )
+        for mv in evasions:
+            board.push(mv)
+            try:
+                score = -_quiesce(board, -beta, -alpha, ply + 1, qply + 1, max_qply)
+            finally:
+                board.pop()
+            if score >= beta:
+                return beta
+            if score > alpha:
+                alpha = score
+        return alpha
+
+    stand_pat = _eval_static(board)
+    if stand_pat >= beta:
+        return beta
+    if stand_pat > alpha:
+        alpha = stand_pat
+    if qply >= max_qply:
+        return stand_pat
+
+    promo_rank = chess.BB_RANK_7 if board.turn == chess.WHITE else chess.BB_RANK_2
+    has_promo_pawn = bool(board.pieces_mask(chess.PAWN, board.turn) & promo_rank)
+    if has_promo_pawn:
+        tacticals = [
+            mv
+            for mv in board.legal_moves
+            if board.is_capture(mv) or mv.promotion == chess.QUEEN
+        ]
+    else:
+        tacticals = list(board.generate_legal_captures())
+
+    if not tacticals:
+        return alpha
+
+    tacticals.sort(key=lambda mv: _mvv_lva_score(board, mv), reverse=True)
+    for mv in tacticals:
+        if mv.promotion != chess.QUEEN:
+            if board.is_en_passant(mv):
+                victim = 100.0
+            else:
+                v_pt = board.piece_type_at(mv.to_square)
+                victim = _PIECE_VALUES.get(v_pt, 0.0) if v_pt is not None else 0.0
+            # Delta pruning: skip hopeless captures well below alpha
+            if stand_pat + victim + 200.0 < alpha:
+                continue
+        board.push(mv)
+        try:
+            score = -_quiesce(board, -beta, -alpha, ply + 1, qply + 1, max_qply)
+        finally:
+            board.pop()
+        if score >= beta:
+            return beta
+        if score > alpha:
+            alpha = score
+    return alpha
+
+
+def _scan_tactical_safety_net(
+    board: chess.Board,
+) -> tuple[chess.Move | None, list[tuple[float, chess.Move]]]:
+    """Find any immediate mate-in-1 plus winning/equal captures and queen promotions."""
+    mate_move: chess.Move | None = None
+    tactical_pool: list[tuple[float, chess.Move]] = []
+    opp = not board.turn
+
+    for mv in board.legal_moves:
+        if mate_move is None and board.gives_check(mv):
+            board.push(mv)
+            try:
+                if board.is_checkmate():
+                    mate_move = mv
+            finally:
+                board.pop()
+
+        if mv.promotion == chess.QUEEN:
+            v_pt = board.piece_type_at(mv.to_square)
+            victim = _PIECE_VALUES.get(v_pt, 0.0) if v_pt is not None else 0.0
+            tactical_pool.append((9000.0 + 10.0 * victim, mv))
+        elif board.is_capture(mv):
+            if board.is_en_passant(mv):
+                victim = 100.0
+            else:
+                v_pt = board.piece_type_at(mv.to_square)
+                victim = _PIECE_VALUES.get(v_pt, 0.0) if v_pt is not None else 0.0
+            a_pt = board.piece_type_at(mv.from_square)
+            attacker = _PIECE_VALUES.get(a_pt, 1000.0) if a_pt is not None else 1000.0
+            undefended = not board.is_attacked_by(opp, mv.to_square)
+            if victim >= attacker or undefended:
+                t_score = 10.0 * victim - attacker + (150.0 if undefended else 0.0)
+                tactical_pool.append((t_score, mv))
+
+    tactical_pool.sort(key=lambda item: item[0], reverse=True)
+    return mate_move, tactical_pool
+
+
+def _select_candidates(
+    board: chess.Board,
+    legal_ids: list[int],
+    probs: list[float],
+    neural_k: int,
+    max_tactical_extras: int = 2,
+) -> list[tuple[chess.Move, float]]:
+    """Combine neural top-k moves with a tactical safety net (mate-in-1, winning captures, promos)."""
+    uci_to_prob = {ID_TO_MOVE[tok_id]: float(p) for tok_id, p in zip(legal_ids, probs)}
+    ordered_neural = sorted(uci_to_prob.items(), key=lambda item: item[1], reverse=True)
+    neural_top = ordered_neural[: min(neural_k, len(ordered_neural))]
+    neural_top_ucis = {uci for uci, _ in neural_top}
+
+    mate_move, tactical_pool = _scan_tactical_safety_net(board)
+
+    selected: list[tuple[chess.Move, float]] = []
+    seen_ucis: set[str] = set()
+
+    def _add(mv: chess.Move) -> None:
+        uci = mv.uci()
+        if uci in seen_ucis:
+            return
+        seen_ucis.add(uci)
+        selected.append((mv, uci_to_prob.get(uci, 0.0)))
+
+    # 1. Immediate mate-in-1 always searched first
+    if mate_move is not None:
+        _add(mate_move)
+
+    # 2. High-value injected captures/promotions (minor+ or queen promo) not in neural top-k
+    extras_added = 0
+    deferred_extras: list[chess.Move] = []
+    for t_score, mv in tactical_pool:
+        if extras_added >= max_tactical_extras:
+            break
+        uci = mv.uci()
+        if uci in seen_ucis or uci in neural_top_ucis:
+            continue
+        if t_score >= 2500.0:
+            _add(mv)
+        else:
+            deferred_extras.append(mv)
+        extras_added += 1
+
+    # 3. Neural top-k moves in prior order
+    for uci, _ in neural_top:
+        _add(chess.Move.from_uci(uci))
+
+    # 4. Remaining tactical extras (e.g., equal pawn captures)
+    for mv in deferred_extras:
+        _add(mv)
+
+    return selected
+
+
+def _augment_root_candidates(
+    board: chess.Board,
+    root_candidates: list[tuple[chess.Move, float]],
+    max_tactical_extras: int = 3,
+) -> list[tuple[chess.Move, float]]:
+    """Ensure root_candidates always includes mate-in-1 and obvious tactical moves."""
+    prob_by_uci = {mv.uci(): float(p) for mv, p in root_candidates}
+    mate_move, tactical_pool = _scan_tactical_safety_net(board)
+
+    augmented: list[tuple[chess.Move, float]] = []
+    seen_ucis: set[str] = set()
+
+    def _add(mv: chess.Move) -> None:
+        uci = mv.uci()
+        if uci in seen_ucis:
+            return
+        seen_ucis.add(uci)
+        augmented.append((mv, prob_by_uci.get(uci, 0.0)))
+
+    if mate_move is not None:
+        _add(mate_move)
+
+    base_ucis = set(prob_by_uci.keys())
+    extras_added = 0
+    deferred_extras: list[chess.Move] = []
+    for t_score, mv in tactical_pool:
+        if extras_added >= max_tactical_extras:
+            break
+        uci = mv.uci()
+        if uci in seen_ucis or uci in base_ucis:
+            continue
+        if t_score >= 2500.0:
+            _add(mv)
+        else:
+            deferred_extras.append(mv)
+        extras_added += 1
+
+    for mv, _ in root_candidates:
+        _add(mv)
+
+    for mv in deferred_extras:
+        _add(mv)
+
+    return augmented
+
+
+def _format_ev(score_cp: float | None) -> str:
+    """Format centipawn score (from Mimi's perspective) as a compact eval string."""
+    if score_cp is None:
+        return "+0.00"
+    if abs(score_cp) >= 9000.0:
+        return "+Mate" if score_cp > 0 else "-Mate"
+    pawns = score_cp / 100.0
+    if abs(pawns) < 0.005:
+        pawns = 0.0
+    return f"{pawns:+.2f}"
+
+
+def _build_shallow_tree(
+    board: chess.Board,
+    top_k: list[dict[str, Any]],
+    chosen_uci: str,
+    chosen_prob: float | None = None,
+) -> dict[str, Any]:
+    """Build a 1-ply search tree for depth == 0 or demo mode."""
+    entries = list(top_k)
+    if chosen_uci and not any(item["uci"] == chosen_uci for item in entries):
+        mv_obj = chess.Move.from_uci(chosen_uci)
+        entries.append(
+            {
+                "uci": chosen_uci,
+                "san": board.san(mv_obj),
+                "prob": round(float(chosen_prob), 4) if chosen_prob is not None else 0.0,
+            }
+        )
+
+    work_board = board.copy(stack=False)
+    children: list[dict[str, Any]] = []
+    chosen_ev_cp: float = 0.0
+    for item in entries[:4]:
+        uci = item["uci"]
+        mv = chess.Move.from_uci(uci)
+        p_val = float(item.get("prob", 0.0))
+        work_board.push(mv)
+        try:
+            # _eval_leaf is from opponent's perspective after Mimi's move; negate for Mimi's perspective
+            child_cp = -_eval_leaf(work_board, 1)
+        finally:
+            work_board.pop()
+        is_pv = uci == chosen_uci
+        if is_pv:
+            chosen_ev_cp = child_cp
+        children.append(
+            {
+                "san": item["san"],
+                "uci": uci,
+                "who": "mimi",
+                "prob": max(0, min(100, int(round(p_val * 100.0)))),
+                "ev": _format_ev(child_cp),
+                "pv": is_pv,
+                "children": [],
+            }
+        )
+
+    return {
+        "san": "Now",
+        "who": "root",
+        "prob": 100,
+        "ev": _format_ev(chosen_ev_cp),
+        "pv": True,
+        "children": children,
+    }
+
+
+def _finalize_search_tree(
+    raw_children: list[dict[str, Any]],
+    best_pv_uci: list[str],
+    best_score: float,
+    max_depth: int,
+    max_nodes: int = 36,
+) -> dict[str, Any]:
+    """Mark PV path and prune the captured search tree to stay readable (<= max_nodes)."""
+    # First mark PV flags along best_pv_uci
+    def mark_pv(nodes: list[dict[str, Any]], ply_idx: int) -> None:
+        target_uci = best_pv_uci[ply_idx] if ply_idx < len(best_pv_uci) else None
+        for node in nodes:
+            is_pv = target_uci is not None and node.get("uci") == target_uci
+            node["pv"] = is_pv
+            if is_pv:
+                mark_pv(node.get("children", []), ply_idx + 1)
+            else:
+                # Ensure non-PV subtrees have pv=False everywhere
+                stack = list(node.get("children", []))
+                while stack:
+                    cur = stack.pop()
+                    cur["pv"] = False
+                    stack.extend(cur.get("children", []))
+
+    mark_pv(raw_children, 0)
+
+    # Build a pruned copy via level-aware BFS: always reserve the PV chain first, then fill siblings
+    def make_shell(node: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "san": node["san"],
+            "uci": node["uci"],
+            "who": node["who"],
+            "prob": node["prob"],
+            "ev": node["ev"],
+            "pv": bool(node.get("pv", False)),
+            "children": [],
+        }
+
+    root: dict[str, Any] = {
+        "san": "Now",
+        "who": "root",
+        "prob": 100,
+        "ev": _format_ev(best_score),
+        "pv": True,
+        "children": [],
+    }
+    if max_depth <= 0 or not raw_children:
+        return root
+
+    # Map id(raw_node) -> shell_node for nodes already added
+    added: dict[int, dict[str, Any]] = {}
+    node_count = 1
+
+    # 1. Always include the PV chain up to max_depth
+    cur_raw_list = raw_children
+    cur_parent = root
+    for _d in range(1, max_depth + 1):
+        pv_raw = next((n for n in cur_raw_list if n.get("pv")), None)
+        if pv_raw is None or node_count >= max_nodes:
+            break
+        shell = make_shell(pv_raw)
+        cur_parent["children"].append(shell)
+        added[id(pv_raw)] = shell
+        node_count += 1
+        cur_parent = shell
+        cur_raw_list = pv_raw.get("children", [])
+
+    # 2. Fill remaining budget level-by-level (max 3 children at depth 1, max 2 at depth >= 2)
+    queue: list[tuple[dict[str, Any], list[dict[str, Any]], int]] = [(root, raw_children, 1)]
+    while queue and node_count < max_nodes:
+        parent_shell, raw_kids, cur_d = queue.pop(0)
+        if cur_d > max_depth:
+            continue
+        cap = 3 if cur_d == 1 else 2
+        # Sort so PV node is first, then higher prior probability
+        ordered = sorted(raw_kids, key=lambda n: (not n.get("pv", False), -n.get("prob", 0)))
+        for raw_child in ordered:
+            if id(raw_child) in added:
+                child_shell = added[id(raw_child)]
+                if cur_d < max_depth and raw_child.get("children"):
+                    queue.append((child_shell, raw_child["children"], cur_d + 1))
+                continue
+            if len(parent_shell["children"]) >= cap or node_count >= max_nodes:
+                continue
+            child_shell = make_shell(raw_child)
+            parent_shell["children"].append(child_shell)
+            added[id(raw_child)] = child_shell
+            node_count += 1
+            if cur_d < max_depth and raw_child.get("children"):
+                queue.append((child_shell, raw_child["children"], cur_d + 1))
+
+    return root
+
+
+def _neural_alphabeta(
+    board: chess.Board,
+    move_history: list[str],
+    mimi_color: str,
+    loops: int,
+    depth: int,
+    beam: int,
+    root_candidates: list[tuple[chess.Move, float]],
+    max_nodes: int = 1200,
+    max_time_s: float = 6.0,
+) -> tuple[chess.Move, list[str], int, float, dict[str, Any]]:
+    """Iterative-deepening neural-guided negamax alpha-beta with quiescence & FEN policy cache."""
+    nodes = [1]  # Count root node
+    nn_evals = [0]
+    work_board = board.copy(stack=False)
+    work_hist = list(move_history)
+    tree_max_depth = min(depth, 4)
+    is_fen_mode = state.meta.get("mode") == "fen"
+    policy_cache: dict[tuple[Any, ...], list[tuple[str, float]]] = {}
+    t_start = time.perf_counter()
+    cur_depth_ref = [1]
+
+    class _BudgetExceeded(Exception):
+        pass
+
+    def negamax(
+        b: chess.Board,
+        hist: list[str],
+        d: int,
+        alpha: float,
+        beta: float,
+        ply: int,
+        capture_depth: int,
+    ) -> tuple[float, list[str], list[str], list[dict[str, Any]]]:
+        if nodes[0] >= max_nodes:
+            raise _BudgetExceeded()
+        if cur_depth_ref[0] >= 2 and (time.perf_counter() - t_start) >= max_time_s:
+            raise _BudgetExceeded()
+        nodes[0] += 1
+
+        if b.is_checkmate():
+            return -10000.0 + float(ply), [], [], []
+        if (
+            b.is_stalemate()
+            or b.is_insufficient_material()
+            or b.can_claim_fifty_moves()
+            or b.can_claim_threefold_repetition()
+            or b.is_game_over()
+        ):
+            return 0.0, [], [], []
+        if d <= 0:
+            return _quiesce(b, alpha, beta, ply, 0), [], [], []
+
+        cache_key: tuple[Any, ...] = (
+            (b.board_fen(), b.turn, b.castling_rights, b.ep_square)
+            if is_fen_mode
+            else tuple(hist)
+        )
+        cached = policy_cache.get(cache_key)
+        if cached is None:
+            legal_ids, legal_logits = _policy_logits(b, hist, mimi_color, loops)
+            nn_evals[0] += 1
+            if not legal_ids:
+                return _quiesce(b, alpha, beta, ply, 0), [], [], []
+            probs = torch.softmax(legal_logits, dim=-1).tolist()
+            selected = _select_candidates(
+                b, legal_ids, probs, neural_k=beam, max_tactical_extras=2
+            )
+            cached = [(mv.uci(), p) for mv, p in selected]
+            policy_cache[cache_key] = cached
+
+        best_score = -1e9
+        best_pv: list[str] = []
+        best_pv_uci: list[str] = []
+        child_nodes: list[dict[str, Any]] = []
+        next_ply = ply + 1
+        child_who = "mimi" if next_ply % 2 == 1 else "you"
+
+        for uci, p_val in cached:
+            mv = chess.Move.from_uci(uci)
+            san = b.san(mv)
+            b.push(mv)
+            hist.append(uci)
+            try:
+                score, child_pv, child_pv_uci, grand_nodes = negamax(
+                    b, hist, d - 1, -beta, -alpha, next_ply, capture_depth
+                )
+            finally:
+                hist.pop()
+                b.pop()
+            score = -score
+            if next_ply <= capture_depth:
+                mimi_score = score if child_who == "mimi" else -score
+                child_nodes.append(
+                    {
+                        "san": san,
+                        "uci": uci,
+                        "who": child_who,
+                        "prob": max(0, min(100, int(round(float(p_val) * 100.0)))),
+                        "ev": _format_ev(mimi_score),
+                        "pv": False,
+                        "children": grand_nodes if next_ply < capture_depth else [],
+                    }
+                )
+            if score > best_score:
+                best_score = score
+                best_pv = [san, *child_pv]
+                best_pv_uci = [uci, *child_pv_uci]
+            if score > alpha:
+                alpha = score
+            if alpha >= beta:
+                break
+        return best_score, best_pv, best_pv_uci, child_nodes
+
+    ordered_roots = _augment_root_candidates(work_board, list(root_candidates), max_tactical_extras=3)
+    best_move = ordered_roots[0][0]
+    best_score = -1e9
+    best_pv: list[str] = [work_board.san(best_move)]
+    best_pv_uci: list[str] = [best_move.uci()]
+    best_tree_children: list[dict[str, Any]] = []
+    completed_depth = 0
+
+    for cur_depth in range(1, depth + 1):
+        cur_depth_ref[0] = cur_depth
+        iter_best_move = ordered_roots[0][0]
+        iter_best_score = -1e9
+        iter_best_rank = -1e9
+        iter_best_pv: list[str] = [work_board.san(iter_best_move)]
+        iter_best_pv_uci: list[str] = [iter_best_move.uci()]
+        iter_children: list[dict[str, Any]] = []
+        capture_depth = min(cur_depth, tree_max_depth)
+        beta = 1e9
+        try:
+            for mv, prob in ordered_roots:
+                san = work_board.san(mv)
+                uci = mv.uci()
+                prior_bonus = _ROOT_PRIOR_TIEBREAK_CP * float(prob)
+                if iter_best_rank <= -1e8:
+                    move_alpha = -1e9
+                elif abs(iter_best_rank) >= 9000.0:
+                    move_alpha = iter_best_rank
+                else:
+                    move_alpha = iter_best_rank - prior_bonus
+                work_board.push(mv)
+                work_hist.append(uci)
+                try:
+                    score, child_pv, child_pv_uci, grand_nodes = negamax(
+                        work_board, work_hist, cur_depth - 1, -beta, -move_alpha, 1, capture_depth
+                    )
+                finally:
+                    work_hist.pop()
+                    work_board.pop()
+                score = -score
+                rank_score = score + (prior_bonus if abs(score) < 9000.0 else 0.0)
+                iter_children.append(
+                    {
+                        "san": san,
+                        "uci": uci,
+                        "who": "mimi",
+                        "prob": max(0, min(100, int(round(float(prob) * 100.0)))),
+                        "ev": _format_ev(score),
+                        "pv": False,
+                        "children": grand_nodes if capture_depth > 1 else [],
+                    }
+                )
+                if rank_score > iter_best_rank:
+                    iter_best_rank = rank_score
+                    iter_best_score = score
+                    iter_best_move = mv
+                    iter_best_pv = [san, *child_pv]
+                    iter_best_pv_uci = [uci, *child_pv_uci]
+        except _BudgetExceeded:
+            if cur_depth == 1 and iter_best_score > -1e8:
+                best_move, best_pv, best_pv_uci, best_score = (
+                    iter_best_move,
+                    iter_best_pv,
+                    iter_best_pv_uci,
+                    iter_best_score,
+                )
+                best_tree_children = iter_children
+                completed_depth = 1
+            break
+
+        best_move, best_pv, best_pv_uci, best_score = (
+            iter_best_move,
+            iter_best_pv,
+            iter_best_pv_uci,
+            iter_best_score,
+        )
+        best_tree_children = iter_children
+        completed_depth = cur_depth
+        # Move PV best move to front for stronger alpha-beta pruning on next iteration
+        ordered_roots = sorted(ordered_roots, key=lambda item: item[0] != best_move)
+        if (
+            abs(best_score) >= 9000.0
+            or nodes[0] >= max_nodes
+            or (cur_depth >= 2 and (time.perf_counter() - t_start) >= max_time_s)
+        ):
+            break
+
+    tree = _finalize_search_tree(
+        best_tree_children,
+        best_pv_uci,
+        best_score if best_score > -1e8 else 0.0,
+        max_depth=min(completed_depth, 4),
+    )
+    return best_move, best_pv, nodes[0], best_score, tree
+
+
+def _replay_board(moves: list[str]) -> tuple[chess.Board, list[str]]:
+    board = chess.Board()
+    san_history: list[str] = []
+    for idx, raw in enumerate(moves):
+        uci = raw.strip().lower()
+        try:
+            mv = chess.Move.from_uci(uci)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid UCI move at ply {idx}: {raw!r}") from exc
+        if mv not in board.legal_moves:
+            raise HTTPException(status_code=400, detail=f"Illegal move at ply {idx}: {uci!r}")
+        san_history.append(board.san(mv))
+        board.push(mv)
+    return board, san_history
+
+
+def _game_status(board: chess.Board) -> tuple[str, str | None]:
+    if board.is_checkmate():
+        winner = "black" if board.turn == chess.WHITE else "white"
+        return "checkmate", winner
+    if board.is_stalemate():
+        return "stalemate", "draw"
+    if board.is_insufficient_material():
+        return "insufficient_material", "draw"
+    if board.can_claim_fifty_moves():
+        return "fifty_moves", "draw"
+    if board.can_claim_threefold_repetition():
+        return "threefold_repetition", "draw"
+    if board.is_game_over():
+        return "draw", "draw"
+    return "ongoing", None
+
+
+def _serialize_legal_moves(board: chess.Board) -> list[dict[str, Any]]:
+    out = []
+    for mv in board.legal_moves:
+        uci = mv.uci()
+        out.append(
+            {
+                "uci": uci,
+                "from": uci[:2],
+                "to": uci[2:4],
+                "promotion": uci[4:] or None,
+                "san": board.san(mv),
+            }
+        )
+    return out
+
+
+@app.get("/")
+async def index():
+    html_path = STATIC_DIR / "index.html"
+    if not html_path.is_file():
+        raise HTTPException(status_code=404, detail="index.html not found")
+    return FileResponse(html_path)
+
+
+@app.get("/api/health")
+async def health():
+    return {
+        "status": "ok",
+        "mode": "model" if state.model is not None else "demo",
+        "model_loaded": state.model is not None,
+        "model_path": str(state.model_path),
+        "vocab_size": VOCAB_SIZE,
+        "config": state.model.cfg.dict() if state.model is not None else None,
+        "meta": state.meta if state.model is not None else None,
+    }
+
+
+@app.post("/api/state")
+async def board_state(req: BoardRequest):
+    board, san_history = _replay_board(req.moves)
+    status, winner = _game_status(board)
+    return {
+        "fen": board.fen(),
+        "turn": "white" if board.turn == chess.WHITE else "black",
+        "status": status,
+        "winner": winner,
+        "in_check": board.is_check(),
+        "san_history": san_history,
+        "legal_moves": _serialize_legal_moves(board),
+    }
+
+
+@app.post("/api/move")
+async def make_move(req: MoveRequest):
+    board, san_history = _replay_board(req.moves)
+    status, winner = _game_status(board)
+    if status != "ongoing":
+        return {
+            "uci": None,
+            "san": None,
+            "fen": board.fen(),
+            "status": status,
+            "winner": winner,
+            "in_check": board.is_check(),
+            "turn": "white" if board.turn == chess.WHITE else "black",
+            "ms": 0.0,
+            "loops": req.loops,
+            "depth": req.depth,
+            "nodes": 0,
+            "pv": [],
+            "eval_cp": None,
+            "mode": "model" if state.model is not None else "demo",
+            "top_k": [],
+            "tree": None,
+            "legal_moves": [],
+            "san_history": san_history,
+        }
+
+    legal_ids = legal_move_ids(board)
+    if not legal_ids:
+        raise HTTPException(status_code=400, detail="No legal moves available")
+
+    t0 = time.perf_counter()
+    nodes_searched = 1
+    pv_san: list[str] = []
+    eval_cp: float | None = None
+    search_tree: dict[str, Any] | None = None
+
+    if state.model is not None:
+        legal_ids, legal_logits = _policy_logits(board, req.moves, req.mimi_color, req.loops)
+
+        if req.temp <= 1e-5:
+            probs = torch.softmax(legal_logits, dim=-1)
+        else:
+            probs = torch.softmax(legal_logits / req.temp, dim=-1)
+
+        k = min(3, len(legal_ids))
+        top_vals, top_pos = torch.topk(probs, k=k)
+        top_k = []
+        for p_val, pos_idx in zip(top_vals.tolist(), top_pos.tolist()):
+            u = ID_TO_MOVE[legal_ids[pos_idx]]
+            mv_obj = chess.Move.from_uci(u)
+            top_k.append({"uci": u, "san": board.san(mv_obj), "prob": round(float(p_val), 4)})
+
+        if req.depth > 0:
+            raw_probs = torch.softmax(legal_logits, dim=-1).tolist()
+            root_cands = _select_candidates(
+                board,
+                legal_ids,
+                raw_probs,
+                neural_k=max(req.beam, 5),
+                max_tactical_extras=3,
+            )
+            best_mv, pv_san, nodes_searched, score_cp, search_tree = _neural_alphabeta(
+                board=board,
+                move_history=req.moves,
+                mimi_color=req.mimi_color,
+                loops=req.loops,
+                depth=req.depth,
+                beam=req.beam,
+                root_candidates=root_cands,
+            )
+            chosen_uci = best_mv.uci()
+            eval_cp = round(float(score_cp), 1)
+        else:
+            if req.temp <= 1e-5:
+                chosen_idx = int(torch.argmax(legal_logits).item())
+            else:
+                chosen_idx = int(torch.multinomial(probs, num_samples=1).item())
+            chosen_token_id = legal_ids[chosen_idx]
+            chosen_uci = ID_TO_MOVE[chosen_token_id]
+            chosen_prob = float(probs[chosen_idx].item())
+            search_tree = _build_shallow_tree(board, top_k, chosen_uci, chosen_prob)
+        mode = "model"
+    else:
+        # Random-legal-move demo mode when model.pt is not yet deployed
+        legal_moves = list(board.legal_moves)
+        chosen_mv = random.choice(legal_moves)
+        chosen_uci = chosen_mv.uci()
+        sample_moves = [chosen_mv] + [m for m in legal_moves if m != chosen_mv]
+        random.shuffle(sample_moves[1:])
+        k = min(3, len(sample_moves))
+        uniform_p = round(1.0 / len(legal_moves), 4)
+        top_k = [
+            {"uci": m.uci(), "san": board.san(m), "prob": uniform_p}
+            for m in sample_moves[:k]
+        ]
+        search_tree = _build_shallow_tree(board, top_k, chosen_uci, uniform_p)
+        mode = "demo"
+
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    chosen_move = chess.Move.from_uci(chosen_uci)
+    chosen_san = board.san(chosen_move)
+    if not pv_san:
+        pv_san = [chosen_san]
+    board.push(chosen_move)
+    san_history.append(chosen_san)
+    status, winner = _game_status(board)
+
+    return {
+        "uci": chosen_uci,
+        "san": chosen_san,
+        "fen": board.fen(),
+        "status": status,
+        "winner": winner,
+        "in_check": board.is_check(),
+        "turn": "white" if board.turn == chess.WHITE else "black",
+        "ms": round(elapsed_ms, 2),
+        "loops": req.loops,
+        "depth": req.depth,
+        "nodes": nodes_searched,
+        "pv": pv_san,
+        "eval_cp": eval_cp,
+        "mode": mode,
+        "top_k": top_k,
+        "tree": search_tree,
+        "legal_moves": _serialize_legal_moves(board),
+        "san_history": san_history,
+    }
