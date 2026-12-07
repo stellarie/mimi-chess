@@ -1663,20 +1663,20 @@
         <div class="custom-panel" id="customPanel">
           <div>
             <div class="slider-label">
-              <span>Temperature</span>
+              <span>Creativity</span>
               <span class="slider-val" id="tempVal">0.15</span>
             </div>
             <input type="range" id="tempSlider" min="0" max="1" step="0.05" value="0.15" />
-            <div class="slider-sub">0.00 = sharpest choice · 1.00 = most adventurous</div>
+            <div class="slider-sub">0.00 = sharpest play · 1.00 = most adventurous</div>
           </div>
 
           <div>
             <div class="slider-label">
-              <span>Loop Depth (R)</span>
-              <span class="slider-val" id="loopsVal">R = 4</span>
+              <span>Thinking Passes</span>
+              <span class="slider-val" id="loopsVal">4 passes</span>
             </div>
             <input type="range" id="loopsSlider" min="1" max="6" step="1" value="4" />
-            <div class="slider-sub" id="depthSub">18 effective transformer layers</div>
+            <div class="slider-sub" id="depthSub">How many times Mimi refines her read of the board (18 layers)</div>
           </div>
 
           <div>
@@ -1685,16 +1685,16 @@
               <span class="slider-val" id="searchDepthVal">2 plies</span>
             </div>
             <input type="range" id="searchDepthSlider" min="0" max="10" step="1" value="2" />
-            <div class="slider-sub" id="searchDepthSub">0 = instant intuition · 2–10 = deeper calculation</div>
+            <div class="slider-sub" id="searchDepthSub">0 = instant intuition · 2–10 = deeper lookahead</div>
           </div>
 
           <div>
             <div class="slider-label">
-              <span>Beam Width</span>
-              <span class="slider-val" id="beamVal">top-3</span>
+              <span>Candidate Moves</span>
+              <span class="slider-val" id="beamVal">top 3</span>
             </div>
             <input type="range" id="beamSlider" min="1" max="8" step="1" value="3" />
-            <div class="slider-sub">Top candidate moves expanded per search node</div>
+            <div class="slider-sub">How many top moves Mimi explores at each turn (higher = spots trickier lines, slower)</div>
           </div>
         </div>
       </div>
@@ -1752,7 +1752,7 @@
             </div>
             <div class="hood-stat">
               <div class="k">Engine Params</div>
-              <div class="v" id="paramsVal">R4 · D2 · T0.15</div>
+              <div class="v" id="paramsVal">R4 · D2 · B3 · T0.15</div>
             </div>
           </div>
         </div>
@@ -1869,10 +1869,10 @@
         loops: 4,
         depth: 6,
         beam: 5,
-        desc: "Maximum strength — 6-ply wide-beam calculation.",
+        desc: "Maximum strength — 6-ply lookahead across top 5 candidate moves.",
       },
       custom: {
-        desc: "Fine-tune temperature, loop depth, lookahead, and beam.",
+        desc: "Fine-tune creativity, thinking passes, lookahead, and candidate moves.",
       },
     };
 
@@ -2098,17 +2098,17 @@
     }
 
     function updateParamsDisplay() {
-      loopsVal.textContent = `R = ${state.loops}`;
+      loopsVal.textContent = `${state.loops} ${state.loops === 1 ? "pass" : "passes"}`;
       const eff = 1 + 4 * state.loops + 1;
-      depthSub.textContent = `${eff} effective layers (1 prelude + 4×${state.loops} core + 1 coda)`;
+      depthSub.textContent = `How many times Mimi refines her read of the board (${eff} layers)`;
 
       const d = state.searchDepth;
-      searchDepthVal.textContent = d === 0 ? "0 plies (Raw)" : `${d} ${d === 1 ? "ply" : "plies"}`;
+      searchDepthVal.textContent = d === 0 ? "0 plies (Instant)" : `${d} ${d === 1 ? "ply" : "plies"}`;
       searchDepthSub.textContent = d === 0
-        ? "0 = instant neural intuition · 2–10 = alpha-beta lookahead"
-        : `Alpha-beta lookahead (${d} ${d === 1 ? "ply" : "plies"}, top-${state.beam} beam)`;
+        ? "0 = instant intuition · 2–10 = deeper lookahead"
+        : `Alpha-beta lookahead (${d} ${d === 1 ? "ply" : "plies"}, top ${state.beam} ${state.beam === 1 ? "move" : "moves"})`;
 
-      beamVal.textContent = `top-${state.beam}`;
+      beamVal.textContent = `top ${state.beam}`;
       tempVal.textContent = state.temp.toFixed(2);
       paramsVal.textContent = `R${state.loops} · D${state.searchDepth} · B${state.beam} · T${state.temp.toFixed(2)}`;
     }
