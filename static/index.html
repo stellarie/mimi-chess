@@ -871,15 +871,46 @@
 
     .style-grid {
       display: grid;
-      grid-template-columns: repeat(4, 1fr);
-      gap: 5px;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
       margin-bottom: 8px;
     }
 
     .style-btn {
-      padding: 7px 4px;
+      padding: 7px 9px;
       font-size: 0.78rem;
-      text-align: center;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      text-align: left;
+    }
+
+    .style-btn.style-custom {
+      grid-column: 1 / -1;
+    }
+
+    .style-name {
+      font-weight: 600;
+    }
+
+    .elo-badge {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      line-height: 1.45;
+      letter-spacing: -0.01em;
+    }
+
+    .style-btn.active .elo-badge {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: var(--accent-text);
     }
 
     .style-desc {
@@ -1621,10 +1652,11 @@
         </div>
 
         <div class="style-grid" role="group" aria-label="Play style">
-          <button class="style-btn" data-style="casual" type="button">Casual</button>
-          <button class="style-btn active" data-style="smart" type="button">Smart</button>
-          <button class="style-btn" data-style="deep" type="button">Deep Think</button>
-          <button class="style-btn" data-style="custom" type="button">Custom</button>
+          <button class="style-btn" data-style="casual" type="button"><span class="style-name">Casual</span><span class="elo-badge">~1150</span></button>
+          <button class="style-btn active" data-style="smart" type="button"><span class="style-name">Smart</span><span class="elo-badge">~1550</span></button>
+          <button class="style-btn" data-style="deep" type="button"><span class="style-name">Deep Think</span><span class="elo-badge">~1950</span></button>
+          <button class="style-btn" data-style="challenge" type="button"><span class="style-name">Challenge</span><span class="elo-badge">~2150+</span></button>
+          <button class="style-btn style-custom" data-style="custom" type="button"><span class="style-name">Custom</span><span class="elo-badge">Tune</span></button>
         </div>
         <div class="style-desc" id="styleDesc">Balanced and thoughtful — looks 2 moves ahead.</div>
 
@@ -1654,6 +1686,15 @@
             </div>
             <input type="range" id="searchDepthSlider" min="0" max="10" step="1" value="2" />
             <div class="slider-sub" id="searchDepthSub">0 = instant intuition · 2–10 = deeper calculation</div>
+          </div>
+
+          <div>
+            <div class="slider-label">
+              <span>Beam Width</span>
+              <span class="slider-val" id="beamVal">top-3</span>
+            </div>
+            <input type="range" id="beamSlider" min="1" max="8" step="1" value="3" />
+            <div class="slider-sub">Top candidate moves expanded per search node</div>
           </div>
         </div>
       </div>
@@ -1806,22 +1847,32 @@
         temp: 0.45,
         loops: 4,
         depth: 0,
+        beam: 3,
         desc: "Relaxed and creative — instant neural intuition.",
       },
       smart: {
         temp: 0.15,
         loops: 4,
         depth: 2,
+        beam: 3,
         desc: "Balanced and thoughtful — looks 2 moves ahead.",
       },
       deep: {
         temp: 0.05,
         loops: 4,
         depth: 4,
+        beam: 3,
         desc: "Focused and sharp — calculates 4 plies deep.",
       },
+      challenge: {
+        temp: 0.0,
+        loops: 4,
+        depth: 6,
+        beam: 5,
+        desc: "Maximum strength — 6-ply wide-beam calculation.",
+      },
       custom: {
-        desc: "Fine-tune temperature, loop depth, and lookahead.",
+        desc: "Fine-tune temperature, loop depth, lookahead, and beam.",
       },
     };
 
@@ -1893,6 +1944,8 @@
     const searchDepthSlider = document.getElementById("searchDepthSlider");
     const searchDepthVal = document.getElementById("searchDepthVal");
     const searchDepthSub = document.getElementById("searchDepthSub");
+    const beamSlider = document.getElementById("beamSlider");
+    const beamVal = document.getElementById("beamVal");
     const tempSlider = document.getElementById("tempSlider");
     const tempVal = document.getElementById("tempVal");
 
@@ -2055,8 +2108,9 @@
         ? "0 = instant neural intuition · 2–10 = alpha-beta lookahead"
         : `Alpha-beta lookahead (${d} ${d === 1 ? "ply" : "plies"}, top-${state.beam} beam)`;
 
+      beamVal.textContent = `top-${state.beam}`;
       tempVal.textContent = state.temp.toFixed(2);
-      paramsVal.textContent = `R${state.loops} · D${state.searchDepth} · T${state.temp.toFixed(2)}`;
+      paramsVal.textContent = `R${state.loops} · D${state.searchDepth} · B${state.beam} · T${state.temp.toFixed(2)}`;
     }
 
     function applyPlayStyle(styleKey) {
@@ -2072,9 +2126,11 @@
         state.temp = preset.temp;
         state.loops = preset.loops;
         state.searchDepth = preset.depth;
+        state.beam = preset.beam;
         tempSlider.value = String(state.temp);
         loopsSlider.value = String(state.loops);
         searchDepthSlider.value = String(state.searchDepth);
+        beamSlider.value = String(state.beam);
       }
       updateParamsDisplay();
     }
@@ -3225,6 +3281,10 @@
     });
     searchDepthSlider.addEventListener("input", () => {
       state.searchDepth = parseInt(searchDepthSlider.value, 10);
+      updateParamsDisplay();
+    });
+    beamSlider.addEventListener("input", () => {
+      state.beam = parseInt(beamSlider.value, 10);
       updateParamsDisplay();
     });
     tempSlider.addEventListener("input", () => {

@@ -644,8 +644,8 @@ def _neural_alphabeta(
     depth: int,
     beam: int,
     root_candidates: list[tuple[chess.Move, float]],
-    max_nodes: int = 1200,
-    max_time_s: float = 6.0,
+    max_nodes: int = 4000,
+    max_time_s: float = 20.0,
 ) -> tuple[chess.Move, list[str], int, float, dict[str, Any]]:
     """Iterative-deepening neural-guided negamax alpha-beta with quiescence & FEN policy cache."""
     nodes = [1]  # Count root node
@@ -916,7 +916,7 @@ async def health():
 
 
 @app.post("/api/state")
-async def board_state(req: BoardRequest):
+def board_state(req: BoardRequest):
     board, san_history = _replay_board(req.moves)
     status, winner = _game_status(board)
     return {
@@ -931,7 +931,7 @@ async def board_state(req: BoardRequest):
 
 
 @app.post("/api/move")
-async def make_move(req: MoveRequest):
+def make_move(req: MoveRequest):
     board, san_history = _replay_board(req.moves)
     status, winner = _game_status(board)
     if status != "ongoing":
