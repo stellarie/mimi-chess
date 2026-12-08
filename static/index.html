@@ -1,188 +1,93 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="cafe">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="darkreader-lock" />
-  <meta name="color-scheme" content="light dark" />
+  <meta name="color-scheme" content="dark" />
   <title>Mimi-Chess</title>
   <style>
     /* =========================================================================
-       Theme Tokens — Default: Cozy Cafe
-       Architectural radii: 4px board, 6px cards & controls
-       Typography: Neo-Tokyo Clean (Outfit / Nunito Sans / JetBrains Mono)
+       Darker Cozy Visual Novel Desk — Pastel Imouto Sole Theme
+       Crisp 2-tone VN bevels (zero glassmorphism, zero blurry neon glow)
        ========================================================================= */
     :root {
       --font-display: "Outfit", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
       --font-sans: "Nunito Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
       --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    }
 
-    :root,
-    [data-theme="cafe"] {
-      --bg: #f6f1e9;
-      --bg-accent-1: rgba(181, 136, 99, 0.14);
-      --bg-accent-2: rgba(21, 128, 61, 0.08);
-      --panel: #fffdf9;
-      --panel-2: #f2ebe0;
-      --panel-hover: #e9dfd0;
-      --border: #ddd0be;
-      --border-strong: #c4b199;
-      --text: #2a2018;
-      --muted: #705e4f;
-      --accent: #15803d;
-      --accent-hover: #166534;
-      --accent-soft: rgba(21, 128, 61, 0.12);
-      --accent-text: #ffffff;
-      --good: #15803d;
-      --warn: #d97706;
-      --danger: #dc2626;
-      --shadow: 0 6px 20px rgba(42, 32, 24, 0.08);
+      --bg: #171024;
+      --panel: #221936;
+      --panel-2: #161026;
+      --panel-hover: #2d2147;
+      --bevel-light: #483668;
+      --bevel-dark: #0e0917;
+      --inset-dark: #0d0816;
+      --inset-light: #3c2d58;
+      --border: #3d2e59;
+      --border-strong: #594480;
+      --text: #f7f1ff;
+      --muted: #b8a6d4;
 
-      /* Walnut & warm cream board */
-      --sq-light: #f0d9b5;
-      --sq-dark: #b58863;
-      --coord-on-light: #8d6545;
-      --coord-on-dark: #f0d9b5;
-      --sq-selected: rgba(21, 128, 61, 0.42);
-      --sq-last: rgba(245, 158, 11, 0.34);
-      --sq-check: rgba(220, 38, 38, 0.62);
-      --hint-dot: rgba(42, 32, 24, 0.28);
-      --hint-ring: rgba(21, 128, 61, 0.55);
+      --accent: #f472b6;
+      --accent-hover: #f9a8d4;
+      --accent-soft: rgba(244, 114, 182, 0.16);
+      --accent-text: #1b0d1f;
+      --accent-bevel-light: #fbcfe8;
+      --accent-bevel-dark: #9d174d;
 
-      /* Emerald & amber arrows */
-      --arrow-played: #15803d;
-      --cand-1: #059669;
-      --cand-2: #d97706;
-      --cand-3: #b45309;
+      --butter: #fde68a;
+      --butter-soft: rgba(253, 230, 138, 0.16);
+      --butter-text: #22160a;
+      --butter-bevel-light: #fef3c7;
+      --butter-bevel-dark: #92661a;
+
+      --good: #6ee7b7;
+      --warn: #fde68a;
+      --danger: #fda4af;
+      --danger-bg: #3b172a;
+      --danger-hover: #4e1f37;
+      --danger-bevel-light: #8f3a5b;
+      --danger-bevel-dark: #16070f;
+      --shadow: 0 4px 0 rgba(8, 5, 14, 0.45);
+
+      /* Stepped lavender & plum board */
+      --board-frame: #2d2147;
+      --board-frame-light: #594480;
+      --board-frame-dark: #0e0917;
+      --sq-light: #e9dcf4;
+      --sq-dark: #7b5c99;
+      --coord-on-light: #5a3e78;
+      --coord-on-dark: #f2e8fa;
+      --sq-selected: rgba(244, 114, 182, 0.44);
+      --sq-last: rgba(253, 230, 138, 0.34);
+      --sq-check: rgba(253, 164, 175, 0.68);
+      --hint-dot: rgba(23, 16, 36, 0.34);
+      --hint-ring: rgba(244, 114, 182, 0.72);
+
+      /* Main move arrow & candidate bar accents */
+      --arrow-played: #fde68a;
+      --cand-1: #f472b6;
+      --cand-2: #a78bfa;
+      --cand-3: #6ee7b7;
 
       /* Piece styling */
-      --piece-white: #ffffff;
-      --piece-white-stroke: #2a2018;
-      --piece-black: #1e1610;
-      --piece-black-rim: rgba(255, 250, 240, 0.45);
-
-      /* Thought Tree tokens */
-      --tree-bg: #f5efe5;
-      --tree-edge: #ccbba4;
-      --tree-edge-pv: #15803d;
-      --tree-edge-sel: #d97706;
-      --tree-node-bg: #fffdf9;
-      --tree-node-border: #cbb79e;
-      --tree-node-pv-bg: rgba(21, 128, 61, 0.11);
-      --tree-node-pv-border: #15803d;
-      --tree-node-you-border: #b45309;
-      --tree-node-sel-ring: #d97706;
-    }
-
-    [data-theme="modern"] {
-      --bg: #f1f5f9;
-      --bg-accent-1: rgba(14, 165, 233, 0.10);
-      --bg-accent-2: rgba(20, 184, 166, 0.08);
-      --panel: #ffffff;
-      --panel-2: #f8fafc;
-      --panel-hover: #e2e8f0;
-      --border: #cbd5e1;
-      --border-strong: #94a3b8;
-      --text: #0f172a;
-      --muted: #475569;
-      --accent: #0284c7;
-      --accent-hover: #0369a1;
-      --accent-soft: rgba(2, 132, 199, 0.11);
-      --accent-text: #ffffff;
-      --good: #0d9488;
-      --warn: #d97706;
-      --danger: #e11d48;
-      --shadow: 0 6px 20px rgba(15, 23, 42, 0.07);
-
-      /* Crisp slate & ivory board */
-      --sq-light: #eef2f6;
-      --sq-dark: #748aa1;
-      --coord-on-light: #566b82;
-      --coord-on-dark: #eef2f6;
-      --sq-selected: rgba(2, 132, 199, 0.40);
-      --sq-last: rgba(20, 184, 166, 0.34);
-      --sq-check: rgba(225, 29, 72, 0.58);
-      --hint-dot: rgba(15, 23, 42, 0.25);
-      --hint-ring: rgba(2, 132, 199, 0.55);
-
-      /* Sky & teal arrows */
-      --arrow-played: #0284c7;
-      --cand-1: #0ea5e9;
-      --cand-2: #14b8a6;
-      --cand-3: #6366f1;
-
-      --piece-white: #ffffff;
-      --piece-white-stroke: #0f172a;
-      --piece-black: #0f172a;
-      --piece-black-rim: rgba(255, 255, 255, 0.5);
-
-      /* Thought Tree tokens */
-      --tree-bg: #f8fafc;
-      --tree-edge: #cbd5e1;
-      --tree-edge-pv: #0284c7;
-      --tree-edge-sel: #0d9488;
-      --tree-node-bg: #ffffff;
-      --tree-node-border: #94a3b8;
-      --tree-node-pv-bg: rgba(2, 132, 199, 0.10);
-      --tree-node-pv-border: #0284c7;
-      --tree-node-you-border: #6366f1;
-      --tree-node-sel-ring: #0d9488;
-    }
-
-    [data-theme="imouto"] {
-      --bg: #150f1d;
-      --bg-accent-1: rgba(244, 114, 182, 0.14);
-      --bg-accent-2: rgba(167, 139, 250, 0.14);
-      --panel: #1f172a;
-      --panel-2: #281e36;
-      --panel-hover: #352847;
-      --border: #3d2e52;
-      --border-strong: #584375;
-      --text: #f5effc;
-      --muted: #b5a3cc;
-      --accent: #ec4899;
-      --accent-hover: #db2777;
-      --accent-soft: rgba(236, 72, 153, 0.16);
-      --accent-text: #ffffff;
-      --good: #34d399;
-      --warn: #fbbf24;
-      --danger: #fb7185;
-      --shadow: 0 10px 28px rgba(7, 4, 12, 0.50);
-
-      /* Soft lavender & plum board */
-      --sq-light: #e2d5ee;
-      --sq-dark: #7a5c94;
-      --coord-on-light: #5d4275;
-      --coord-on-dark: #ede4f5;
-      --sq-selected: rgba(236, 72, 153, 0.45);
-      --sq-last: rgba(167, 139, 250, 0.40);
-      --sq-check: rgba(251, 113, 133, 0.68);
-      --hint-dot: rgba(31, 23, 42, 0.34);
-      --hint-ring: rgba(244, 114, 182, 0.68);
-
-      /* Rose & violet arrows */
-      --arrow-played: #f43f5e;
-      --cand-1: #fb7185;
-      --cand-2: #a855f7;
-      --cand-3: #38bdf8;
-
       --piece-white: #fffaff;
       --piece-white-stroke: #261636;
       --piece-black: #191024;
       --piece-black-rim: rgba(245, 239, 252, 0.48);
 
       /* Thought Tree tokens */
-      --tree-bg: #191224;
-      --tree-edge: #46345e;
-      --tree-edge-pv: #ec4899;
-      --tree-edge-sel: #fbbf24;
-      --tree-node-bg: #261c36;
-      --tree-node-border: #5a4478;
-      --tree-node-pv-bg: rgba(236, 72, 153, 0.18);
-      --tree-node-pv-border: #ec4899;
-      --tree-node-you-border: #a855f7;
-      --tree-node-sel-ring: #fbbf24;
+      --tree-bg: #161026;
+      --tree-edge: #463566;
+      --tree-edge-pv: #f472b6;
+      --tree-edge-sel: #fde68a;
+      --tree-node-bg: #241a3a;
+      --tree-node-border: #594480;
+      --tree-node-pv-bg: rgba(244, 114, 182, 0.18);
+      --tree-node-pv-border: #f472b6;
+      --tree-node-you-border: #a78bfa;
+      --tree-node-sel-ring: #fde68a;
     }
 
     * {
@@ -193,10 +98,11 @@
 
     body {
       font-family: var(--font-sans);
-      background:
-        radial-gradient(900px 480px at 10% -5%, var(--bg-accent-1), transparent 60%),
-        radial-gradient(800px 480px at 90% 105%, var(--bg-accent-2), transparent 60%),
-        var(--bg);
+      background-color: var(--bg);
+      background-image:
+        linear-gradient(rgba(245, 239, 252, 0.028) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(245, 239, 252, 0.028) 1px, transparent 1px);
+      background-size: 24px 24px;
       color: var(--text);
       min-height: 100vh;
       display: flex;
@@ -208,7 +114,7 @@
     }
 
     /* =========================================================================
-       Header & Theme Switcher
+       Header
        ========================================================================= */
     header {
       width: 100%;
@@ -228,18 +134,25 @@
     }
 
     .logo {
-      font-family: var(--font-display);
-      width: 38px;
-      height: 38px;
+      width: 40px;
+      height: 40px;
       border-radius: 6px;
-      background: var(--accent);
-      color: var(--accent-text);
+      background: var(--panel);
+      border-top: 2px solid var(--bevel-light);
+      border-left: 2px solid var(--bevel-light);
+      border-right: 2px solid var(--bevel-dark);
+      border-bottom: 2px solid var(--bevel-dark);
       display: grid;
       place-items: center;
-      font-size: 22px;
-      font-weight: 700;
       box-shadow: var(--shadow);
       flex-shrink: 0;
+      padding: 4px;
+    }
+
+    .logo svg {
+      width: 100%;
+      height: 100%;
+      display: block;
     }
 
     h1 {
@@ -262,60 +175,17 @@
       gap: 10px;
     }
 
-    .theme-switcher {
-      display: inline-flex;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 3px;
-      gap: 3px;
-    }
-
-    .theme-btn {
-      border: 1px solid transparent;
-      background: transparent;
-      color: var(--muted);
-      border-radius: 4px;
-      padding: 5px 10px;
-      font-size: 0.78rem;
-      font-weight: 600;
-      cursor: pointer;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      transition: background 0.14s, color 0.14s, border-color 0.14s;
-    }
-
-    .theme-btn:hover {
-      color: var(--text);
-      background: var(--panel-2);
-    }
-
-    .theme-btn.active {
-      background: var(--accent-soft);
-      color: var(--text);
-      border-color: var(--accent);
-    }
-
-    .swatch {
-      width: 9px;
-      height: 9px;
-      border-radius: 2px;
-      display: inline-block;
-      border: 1px solid rgba(0, 0, 0, 0.2);
-    }
-    .swatch-cafe { background: #b58863; }
-    .swatch-modern { background: #0284c7; }
-    .swatch-imouto { background: #ec4899; }
-
     .conn-badge {
       display: inline-flex;
       align-items: center;
-      gap: 6px;
-      padding: 6px 10px;
+      gap: 7px;
+      padding: 6px 11px;
       border-radius: 6px;
-      border: 1px solid var(--border);
       background: var(--panel);
+      border-top: 2px solid var(--bevel-light);
+      border-left: 2px solid var(--bevel-light);
+      border-right: 2px solid var(--bevel-dark);
+      border-bottom: 2px solid var(--bevel-dark);
       font-size: 0.76rem;
       font-weight: 600;
       color: var(--muted);
@@ -360,45 +230,53 @@
     }
 
     /* =========================================================================
-       Mimi Opponent Bar & Speech Bubble
+       Mimi VN Dialogue Bar
        ========================================================================= */
     .mimi-bar {
       background: var(--panel);
-      border: 1px solid var(--border);
+      border-top: 2px solid var(--bevel-light);
+      border-left: 2px solid var(--bevel-light);
+      border-right: 2px solid var(--bevel-dark);
+      border-bottom: 2px solid var(--bevel-dark);
       border-radius: 6px;
       padding: 12px 14px;
       box-shadow: var(--shadow);
       display: flex;
       align-items: center;
       gap: 12px;
-      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+      transition: border-color 0.16s ease;
     }
 
     .mimi-bar.thinking {
-      border-color: var(--accent);
-      box-shadow: var(--shadow), 0 0 0 2px var(--accent-soft);
+      border-top-color: var(--butter);
+      border-left-color: var(--butter);
     }
 
     .mimi-avatar {
-      width: 46px;
-      height: 46px;
-      border-radius: 6px;
+      width: 58px;
+      height: 50px;
+      border-radius: 4px;
       background: var(--panel-2);
-      border: 1px solid var(--border-strong);
+      border-top: 2px solid var(--inset-dark);
+      border-left: 2px solid var(--inset-dark);
+      border-right: 2px solid var(--inset-light);
+      border-bottom: 2px solid var(--inset-light);
       display: grid;
       place-items: center;
-      font-size: 13px;
+      font-family: var(--font-mono);
+      font-size: 11px;
       font-weight: 700;
-      color: var(--text);
+      color: var(--butter);
       flex-shrink: 0;
       letter-spacing: -0.04em;
       user-select: none;
-      transition: transform 0.18s ease, border-color 0.18s ease;
+      white-space: nowrap;
+      transition: transform 0.16s ease, color 0.16s ease;
     }
 
     .mimi-bar.thinking .mimi-avatar {
-      border-color: var(--accent);
-      transform: scale(1.03);
+      color: var(--accent-hover);
+      transform: translateY(-1px);
     }
 
     .mimi-speech-wrap {
@@ -411,25 +289,30 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-      margin-bottom: 3px;
+      margin-bottom: 4px;
     }
 
     .mimi-name {
       font-family: var(--font-display);
-      font-size: 0.88rem;
+      font-size: 0.9rem;
       font-weight: 700;
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      color: var(--accent-hover);
     }
 
     .mimi-ms {
       font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
       font-size: 0.72rem;
       font-weight: 600;
       color: var(--muted);
       background: var(--panel-2);
-      border: 1px solid var(--border);
+      border-top: 1px solid var(--inset-dark);
+      border-left: 1px solid var(--inset-dark);
+      border-right: 1px solid var(--inset-light);
+      border-bottom: 1px solid var(--inset-light);
       border-radius: 4px;
       padding: 1px 6px;
     }
@@ -452,12 +335,12 @@
       border-color: var(--accent);
     }
     .turn-tag.thinking {
-      background: var(--accent-soft);
-      border-color: var(--accent);
-      color: var(--text);
+      background: var(--butter-soft);
+      border-color: var(--butter);
+      color: var(--butter);
     }
     .turn-tag.check {
-      background: rgba(220, 38, 38, 0.14);
+      background: var(--danger-bg);
       border-color: var(--danger);
       color: var(--danger);
     }
@@ -473,7 +356,7 @@
       width: 4px;
       height: 4px;
       border-radius: 50%;
-      background: var(--accent);
+      background: var(--butter);
       opacity: 0.35;
       animation: thinkingDotBounce 1.1s ease-in-out infinite;
     }
@@ -490,7 +373,7 @@
       font-family: var(--font-mono);
       font-size: 0.72rem;
       font-variant-numeric: tabular-nums;
-      color: var(--accent);
+      color: var(--butter);
     }
 
     @keyframes thinkingDotBounce {
@@ -525,13 +408,29 @@
     }
 
     .speech-bubble {
+      position: relative;
       font-size: 0.86rem;
       color: var(--text);
       background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 6px 10px;
+      border-top: 2px solid var(--inset-dark);
+      border-left: 2px solid var(--inset-dark);
+      border-right: 2px solid var(--inset-light);
+      border-bottom: 2px solid var(--inset-light);
+      border-radius: 4px;
+      padding: 7px 22px 7px 10px;
       line-height: 1.35;
+    }
+
+    .speech-bubble::after {
+      content: "▾";
+      position: absolute;
+      right: 7px;
+      bottom: 3px;
+      font-size: 0.72rem;
+      line-height: 1;
+      color: var(--butter);
+      opacity: 0.85;
+      pointer-events: none;
     }
 
     /* =========================================================================
@@ -541,16 +440,19 @@
       position: relative;
       overflow: hidden;
       background: var(--panel);
-      border: 1px solid var(--border);
+      border-top: 2px solid var(--bevel-light);
+      border-left: 2px solid var(--bevel-light);
+      border-right: 2px solid var(--bevel-dark);
+      border-bottom: 2px solid var(--bevel-dark);
       border-radius: 6px;
       padding: 12px;
       box-shadow: var(--shadow);
-      transition: border-color 0.2s ease, box-shadow 0.2s ease;
+      transition: border-color 0.16s ease;
     }
 
     .board-card.thinking {
-      border-color: var(--accent);
-      box-shadow: var(--shadow), 0 0 0 2px var(--accent-soft);
+      border-top-color: var(--butter);
+      border-left-color: var(--butter);
     }
 
     .board-thinking-bar {
@@ -559,7 +461,7 @@
       left: 0;
       right: 0;
       height: 3px;
-      background: var(--accent-soft);
+      background: var(--butter-soft);
       opacity: 0;
       pointer-events: none;
       overflow: hidden;
@@ -572,7 +474,7 @@
       position: absolute;
       inset: 0 auto 0 0;
       width: 40%;
-      background: linear-gradient(90deg, transparent, var(--accent), transparent);
+      background: linear-gradient(90deg, transparent, var(--butter), transparent);
       transform: translateX(-100%);
     }
 
@@ -584,17 +486,31 @@
       animation: shimmerSweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
     }
 
-    .board-card.thinking .board-wrap {
-      border-color: var(--accent);
+    .board-frame {
+      background: var(--board-frame);
+      border-top: 2px solid var(--board-frame-light);
+      border-left: 2px solid var(--board-frame-light);
+      border-right: 2px solid var(--board-frame-dark);
+      border-bottom: 2px solid var(--board-frame-dark);
+      padding: 8px;
+      border-radius: 6px;
+    }
+
+    .board-card.thinking .board-frame {
+      border-top-color: var(--butter);
+      border-left-color: var(--butter);
     }
 
     .board-wrap {
       position: relative;
       width: 100%;
       aspect-ratio: 1 / 1;
-      border-radius: 4px;
+      border-radius: 3px;
       overflow: hidden;
-      border: 1px solid var(--border-strong);
+      border-top: 2px solid var(--inset-dark);
+      border-left: 2px solid var(--inset-dark);
+      border-right: 2px solid var(--inset-light);
+      border-bottom: 2px solid var(--inset-light);
       user-select: none;
       touch-action: manipulation;
     }
@@ -782,24 +698,30 @@
 
     button {
       font-family: inherit;
-      background: var(--panel-2);
+      background: var(--panel);
       color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 6px;
+      border-top: 2px solid var(--bevel-light);
+      border-left: 2px solid var(--bevel-light);
+      border-right: 2px solid var(--bevel-dark);
+      border-bottom: 2px solid var(--bevel-dark);
+      border-radius: 5px;
       padding: 8px 10px;
       font-size: 0.8rem;
-      font-weight: 600;
+      font-weight: 700;
       cursor: pointer;
-      transition: border-color 0.14s, background 0.14s, color 0.14s, transform 0.06s;
+      transition: background 0.12s, color 0.12s, transform 0.06s;
       white-space: nowrap;
     }
 
     button:hover:not(:disabled) {
-      border-color: var(--border-strong);
       background: var(--panel-hover);
     }
 
     button:active:not(:disabled) {
+      border-top-color: var(--bevel-dark);
+      border-left-color: var(--bevel-dark);
+      border-right-color: var(--bevel-light);
+      border-bottom-color: var(--bevel-light);
       transform: translateY(1px);
     }
 
@@ -810,31 +732,52 @@
 
     button.primary {
       background: var(--accent);
-      border-color: var(--accent);
+      border-top: 2px solid var(--accent-bevel-light);
+      border-left: 2px solid var(--accent-bevel-light);
+      border-right: 2px solid var(--accent-bevel-dark);
+      border-bottom: 2px solid var(--accent-bevel-dark);
       color: var(--accent-text);
     }
 
     button.primary:hover:not(:disabled) {
       background: var(--accent-hover);
-      border-color: var(--accent-hover);
+    }
+
+    button.primary:active:not(:disabled) {
+      border-top-color: var(--accent-bevel-dark);
+      border-left-color: var(--accent-bevel-dark);
+      border-right-color: var(--accent-bevel-light);
+      border-bottom-color: var(--accent-bevel-light);
     }
 
     button.active {
-      border-color: var(--accent);
-      background: var(--accent-soft);
-      color: var(--text);
+      background: var(--butter-soft);
+      border-top-color: var(--butter);
+      border-left-color: var(--butter);
+      border-right-color: var(--bevel-dark);
+      border-bottom-color: var(--bevel-dark);
+      color: var(--butter);
     }
 
     button.danger-btn {
       color: var(--danger);
-      border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
-      background: color-mix(in srgb, var(--danger) 7%, var(--panel-2));
+      background: var(--danger-bg);
+      border-top: 2px solid var(--danger-bevel-light);
+      border-left: 2px solid var(--danger-bevel-light);
+      border-right: 2px solid var(--danger-bevel-dark);
+      border-bottom: 2px solid var(--danger-bevel-dark);
     }
 
     button.danger-btn:hover:not(:disabled) {
-      background: color-mix(in srgb, var(--danger) 15%, var(--panel-2));
-      border-color: var(--danger);
-      color: var(--danger);
+      background: var(--danger-hover);
+      color: #ffe4e6;
+    }
+
+    button.danger-btn:active:not(:disabled) {
+      border-top-color: var(--danger-bevel-dark);
+      border-left-color: var(--danger-bevel-dark);
+      border-right-color: var(--danger-bevel-light);
+      border-bottom-color: var(--danger-bevel-light);
     }
 
     .setup-status-badge {
@@ -903,7 +846,10 @@
 
     .card {
       background: var(--panel);
-      border: 1px solid var(--border);
+      border-top: 2px solid var(--bevel-light);
+      border-left: 2px solid var(--bevel-light);
+      border-right: 2px solid var(--bevel-dark);
+      border-bottom: 2px solid var(--bevel-dark);
       border-radius: 6px;
       padding: 14px 16px;
       box-shadow: var(--shadow);
@@ -911,11 +857,9 @@
 
     .card-title {
       font-family: var(--font-display);
-      font-size: 0.8rem;
+      font-size: 0.84rem;
       font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.06em;
-      color: var(--muted);
+      color: var(--text);
       margin-bottom: 10px;
       display: flex;
       justify-content: space-between;
@@ -923,45 +867,125 @@
       gap: 8px;
     }
 
+    .card-title-sub {
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
     .segmented-2 {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 6px;
+      gap: 4px;
+      padding: 4px;
       margin-bottom: 12px;
+      background: var(--panel-2);
+      border-top: 2px solid var(--inset-dark);
+      border-left: 2px solid var(--inset-dark);
+      border-right: 2px solid var(--inset-light);
+      border-bottom: 2px solid var(--inset-light);
+      border-radius: 4px;
+    }
+
+    .segmented-2 button {
+      background: transparent;
+      border: 2px solid transparent;
+      border-radius: 3px;
+      color: var(--muted);
+      padding: 7px 10px;
+    }
+
+    .segmented-2 button:hover:not(:disabled):not(.active) {
+      background: rgba(247, 241, 255, 0.05);
+      color: var(--text);
+    }
+
+    .segmented-2 button.active {
+      background: var(--butter);
+      border-top: 2px solid var(--butter-bevel-light);
+      border-left: 2px solid var(--butter-bevel-light);
+      border-right: 2px solid var(--butter-bevel-dark);
+      border-bottom: 2px solid var(--butter-bevel-dark);
+      color: var(--butter-text);
     }
 
     .style-grid {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 6px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 5px;
       margin-bottom: 8px;
+      background: var(--panel-2);
+      border-top: 2px solid var(--inset-dark);
+      border-left: 2px solid var(--inset-dark);
+      border-right: 2px solid var(--inset-light);
+      border-bottom: 2px solid var(--inset-light);
+      border-radius: 4px;
     }
 
     .style-btn {
       padding: 7px 9px;
-      font-size: 0.78rem;
+      font-size: 0.8rem;
+      font-weight: 600;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 6px;
+      gap: 8px;
       text-align: left;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 3px;
+      color: var(--muted);
     }
 
-    .style-btn.style-custom {
-      grid-column: 1 / -1;
+    .style-btn:hover:not(:disabled) {
+      background: rgba(247, 241, 255, 0.05);
+      color: var(--text);
+    }
+
+    .style-btn.active {
+      background: var(--panel);
+      border-top: 1px solid var(--bevel-light);
+      border-left: 1px solid var(--bevel-light);
+      border-right: 1px solid var(--bevel-dark);
+      border-bottom: 1px solid var(--bevel-dark);
+      color: var(--text);
+    }
+
+    .style-left {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .rpg-cursor {
+      display: inline-block;
+      width: 11px;
+      font-size: 0.82rem;
+      line-height: 1;
+      color: var(--butter);
+      opacity: 0;
+      transition: opacity 0.12s ease;
+    }
+
+    .style-btn.active .rpg-cursor {
+      opacity: 1;
     }
 
     .style-name {
-      font-weight: 600;
+      font-weight: 700;
     }
 
     .elo-badge {
       font-family: var(--font-mono);
-      font-size: 0.68rem;
+      font-variant-numeric: tabular-nums;
+      font-size: 0.69rem;
       font-weight: 600;
       padding: 1px 6px;
-      border-radius: 999px;
-      background: var(--panel);
+      border-radius: 3px;
+      background: var(--panel-2);
       border: 1px solid var(--border);
       color: var(--muted);
       line-height: 1.45;
@@ -969,9 +993,9 @@
     }
 
     .style-btn.active .elo-badge {
-      background: var(--accent);
-      border-color: var(--accent);
-      color: var(--accent-text);
+      background: var(--butter-soft);
+      border-color: var(--butter);
+      color: var(--butter);
     }
 
     .style-desc {
@@ -1163,7 +1187,6 @@
     .expert-row.is-root-active {
       border-color: var(--accent);
       background: var(--accent-soft);
-      box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent), 0 0 12px color-mix(in srgb, var(--accent) 22%, transparent);
     }
 
     .expert-row.is-search-active {
@@ -1353,10 +1376,14 @@
       max-height: 156px;
       overflow-y: auto;
       font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
       font-size: 0.81rem;
       background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: 6px;
+      border-top: 2px solid var(--inset-dark);
+      border-left: 2px solid var(--inset-dark);
+      border-right: 2px solid var(--inset-light);
+      border-bottom: 2px solid var(--inset-light);
+      border-radius: 4px;
       padding: 8px 10px;
       display: grid;
       grid-template-columns: 34px 1fr 1fr;
@@ -1370,7 +1397,7 @@
 
     .move-latest {
       font-weight: 700;
-      color: var(--accent);
+      color: var(--butter);
     }
 
     /* =========================================================================
@@ -1381,7 +1408,10 @@
       max-width: 1060px;
       margin-top: 18px;
       background: var(--panel);
-      border: 1px solid var(--border);
+      border-top: 2px solid var(--bevel-light);
+      border-left: 2px solid var(--bevel-light);
+      border-right: 2px solid var(--bevel-dark);
+      border-bottom: 2px solid var(--bevel-dark);
       border-radius: 6px;
       box-shadow: var(--shadow);
       overflow: hidden;
@@ -1542,20 +1572,23 @@
 
     .hood-stat {
       background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: 6px;
+      border-top: 2px solid var(--inset-dark);
+      border-left: 2px solid var(--inset-dark);
+      border-right: 2px solid var(--inset-light);
+      border-bottom: 2px solid var(--inset-light);
+      border-radius: 4px;
       padding: 8px 10px;
     }
 
     .hood-stat .k {
-      font-size: 0.69rem;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
+      font-size: 0.7rem;
+      font-weight: 600;
       color: var(--muted);
     }
 
     .hood-stat .v {
       font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
       font-size: 0.9rem;
       font-weight: 700;
       margin-top: 2px;
@@ -1564,15 +1597,17 @@
 
     .pv-box {
       background: var(--panel-2);
-      border: 1px solid var(--border);
-      border-radius: 6px;
+      border-top: 2px solid var(--inset-dark);
+      border-left: 2px solid var(--inset-dark);
+      border-right: 2px solid var(--inset-light);
+      border-bottom: 2px solid var(--inset-light);
+      border-radius: 4px;
       padding: 8px 10px;
     }
 
     .pv-head {
-      font-size: 0.69rem;
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
+      font-size: 0.7rem;
+      font-weight: 600;
       color: var(--muted);
       margin-bottom: 3px;
     }
@@ -1580,7 +1615,7 @@
     .pv-line {
       font-family: var(--font-mono);
       font-size: 0.82rem;
-      color: var(--accent);
+      color: var(--butter);
       word-break: break-word;
     }
 
@@ -1589,7 +1624,10 @@
        ========================================================================= */
     .tree-card {
       background: var(--panel);
-      border: 1px solid var(--border);
+      border-top: 2px solid var(--bevel-light);
+      border-left: 2px solid var(--bevel-light);
+      border-right: 2px solid var(--bevel-dark);
+      border-bottom: 2px solid var(--bevel-dark);
       border-radius: 6px;
       padding: 14px 16px;
       box-shadow: var(--shadow);
@@ -1600,7 +1638,8 @@
     }
 
     .tree-card.searching {
-      border-color: var(--accent);
+      border-top-color: var(--butter);
+      border-left-color: var(--butter);
     }
 
     .tree-header {
@@ -1727,7 +1766,10 @@
     .tree-viewport {
       position: relative;
       background: var(--tree-bg);
-      border: 1px solid var(--border);
+      border-top: 2px solid var(--inset-dark);
+      border-left: 2px solid var(--inset-dark);
+      border-right: 2px solid var(--inset-light);
+      border-bottom: 2px solid var(--inset-light);
       border-radius: 4px;
       overflow: auto;
       height: 520px;
@@ -1831,7 +1873,10 @@
       grid-template-columns: minmax(0, 1fr) auto auto;
       gap: 8px;
       background: var(--panel-2);
-      border: 1px solid var(--border);
+      border-top: 2px solid var(--inset-dark);
+      border-left: 2px solid var(--inset-dark);
+      border-right: 2px solid var(--inset-light);
+      border-bottom: 2px solid var(--inset-light);
       border-radius: 4px;
       padding: 8px 10px;
       align-items: center;
@@ -1904,7 +1949,7 @@
     .promo-overlay {
       position: fixed;
       inset: 0;
-      background: rgba(10, 10, 16, 0.65);
+      background: rgba(11, 7, 18, 0.74);
       display: none;
       place-items: center;
       z-index: 100;
@@ -1917,12 +1962,34 @@
 
     .promo-box {
       background: var(--panel);
-      border: 1px solid var(--border-strong);
+      border-top: 2px solid var(--bevel-light);
+      border-left: 2px solid var(--bevel-light);
+      border-right: 2px solid var(--bevel-dark);
+      border-bottom: 2px solid var(--bevel-dark);
       border-radius: 6px;
       padding: 16px 18px;
       text-align: center;
       box-shadow: var(--shadow);
       min-width: 260px;
+    }
+
+    .resign-box {
+      max-width: 340px;
+      width: 100%;
+      text-align: left;
+    }
+
+    .resign-body {
+      font-size: 0.84rem;
+      color: var(--muted);
+      line-height: 1.45;
+      margin-bottom: 14px;
+    }
+
+    .resign-actions {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
     }
 
     .promo-title {
@@ -1961,7 +2028,15 @@
 <body>
   <header>
     <div class="brand">
-      <div class="logo" aria-hidden="true">♞</div>
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M9 29h18v2.5H9V29z" fill="#fde68a" stroke="#161026" stroke-width="1.4" stroke-linejoin="round"/>
+          <path d="M11.5 29c0-5.2 4.6-6.2 5.4-10.2-1.8 1-4.1 1.7-5.9 1.4-1.3-.2-2-1.2-1.7-2.6.5-2.2 3.3-5.8 5.2-8.2.5-.6.6-1.5.4-2.4 1.3.2 2.4 1 3 2 .9-.7 2-1.1 3.1-1.1 4.2 0 7.2 3.8 7.2 10.6 0 4.3-1.4 8-3 10.5H11.5z" fill="#f7f1ff" stroke="#161026" stroke-width="1.5" stroke-linejoin="round"/>
+          <circle cx="15.8" cy="13.2" r="1.2" fill="#171024"/>
+          <path d="M19.5 6.8c2.2-2.2 5.4-2 6 .2.4 1.4-1.6 2.8-4.5 2.4 2.4 1.6 3.5 3.6 2.2 4.6-1.1.8-3.1-.5-4.3-2.6" fill="#f472b6" stroke="#161026" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle cx="19.8" cy="8.4" r="1.8" fill="#fde68a" stroke="#161026" stroke-width="1.2"/>
+        </svg>
+      </div>
       <div>
         <h1>Mimi-Chess</h1>
         <div class="tagline">Play a friendly game against Mimi</div>
@@ -1969,18 +2044,6 @@
     </div>
 
     <div class="header-right">
-      <div class="theme-switcher" role="group" aria-label="Theme selector">
-        <button class="theme-btn active" data-theme-btn="cafe" type="button">
-          <span class="swatch swatch-cafe"></span>Cozy Cafe
-        </button>
-        <button class="theme-btn" data-theme-btn="modern" type="button">
-          <span class="swatch swatch-modern"></span>Clean Modern
-        </button>
-        <button class="theme-btn" data-theme-btn="imouto" type="button">
-          <span class="swatch swatch-imouto"></span>Pastel Imouto
-        </button>
-      </div>
-
       <span class="conn-badge" id="modelBadge">
         <span class="dot" id="modelDot"></span>
         <span id="modelLabel">Connecting...</span>
@@ -1991,7 +2054,7 @@
   <main>
     <section class="board-column">
       <div class="mimi-bar" id="mimiBar">
-        <div class="mimi-avatar" id="mimiAvatar" aria-hidden="true">♞</div>
+        <div class="mimi-avatar" id="mimiAvatar" aria-hidden="true">( ･ᴗ･ )</div>
         <div class="mimi-speech-wrap">
           <div class="mimi-name-row">
             <span class="mimi-name">
@@ -2006,10 +2069,12 @@
 
       <div class="board-card" id="boardCard">
         <div class="board-thinking-bar" aria-hidden="true"></div>
-        <div class="board-wrap">
-          <div class="board" id="board"></div>
-          <svg class="arrow-layer" id="arrowLayer" viewBox="0 0 800 800" aria-hidden="true"></svg>
-          <div class="piece-anim-layer" id="pieceAnimLayer" aria-hidden="true"></div>
+        <div class="board-frame">
+          <div class="board-wrap">
+            <div class="board" id="board"></div>
+            <svg class="arrow-layer" id="arrowLayer" viewBox="0 0 800 800" aria-hidden="true"></svg>
+            <div class="piece-anim-layer" id="pieceAnimLayer" aria-hidden="true"></div>
+          </div>
         </div>
 
         <div class="controls-bar">
@@ -2041,11 +2106,11 @@
         </div>
 
         <div class="style-grid" role="group" aria-label="Play style">
-          <button class="style-btn" data-style="casual" type="button"><span class="style-name">Casual</span><span class="elo-badge">~1150</span></button>
-          <button class="style-btn active" data-style="smart" type="button"><span class="style-name">Smart</span><span class="elo-badge">~1550</span></button>
-          <button class="style-btn" data-style="deep" type="button"><span class="style-name">Deep Think</span><span class="elo-badge">~1950</span></button>
-          <button class="style-btn" data-style="challenge" type="button"><span class="style-name">Challenge</span><span class="elo-badge">~2150+</span></button>
-          <button class="style-btn style-custom" data-style="custom" type="button"><span class="style-name">Custom</span><span class="elo-badge">Tune</span></button>
+          <button class="style-btn" data-style="casual" type="button"><span class="style-left"><span class="rpg-cursor" aria-hidden="true">▸</span><span class="style-name">Casual</span></span><span class="elo-badge">~1150</span></button>
+          <button class="style-btn active" data-style="smart" type="button"><span class="style-left"><span class="rpg-cursor" aria-hidden="true">▸</span><span class="style-name">Smart</span></span><span class="elo-badge">~1550</span></button>
+          <button class="style-btn" data-style="deep" type="button"><span class="style-left"><span class="rpg-cursor" aria-hidden="true">▸</span><span class="style-name">Deep Think</span></span><span class="elo-badge">~1950</span></button>
+          <button class="style-btn" data-style="challenge" type="button"><span class="style-left"><span class="rpg-cursor" aria-hidden="true">▸</span><span class="style-name">Challenge</span></span><span class="elo-badge">~2150+</span></button>
+          <button class="style-btn style-custom" data-style="custom" type="button"><span class="style-left"><span class="rpg-cursor" aria-hidden="true">▸</span><span class="style-name">Custom</span></span><span class="elo-badge">Tune</span></button>
         </div>
         <div class="style-desc" id="styleDesc">Balanced and thoughtful — looks 2 moves ahead.</div>
 
@@ -2105,7 +2170,7 @@
   <details class="under-hood-section" id="underHoodDrawer">
     <summary class="under-hood-summary">
       <div class="under-hood-summary-left">
-        <span class="under-hood-chevron" aria-hidden="true">▶</span>
+        <span class="under-hood-chevron" aria-hidden="true">▸</span>
         <div class="under-hood-title-wrap">
           <span class="under-hood-title">Under the Hood</span>
           <span class="under-hood-subtitle">Live thinking moves, skill experts, telemetry &amp; search tree</span>
@@ -2241,6 +2306,17 @@
     </div>
   </div>
 
+  <div class="promo-overlay" id="resignOverlay" role="dialog" aria-modal="true" aria-labelledby="resignModalTitle">
+    <div class="promo-box resign-box">
+      <div class="promo-title" id="resignModalTitle">Resign this match?</div>
+      <div class="resign-body">Mimi will win this game. You can pick a new difficulty and start a fresh match afterwards.</div>
+      <div class="resign-actions">
+        <button id="resignCancelBtn" type="button">Cancel</button>
+        <button id="resignConfirmBtn" class="danger-btn" type="button">Yes, Resign</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     const PIECE_SVGS = {
       K: `<svg viewBox="0 0 45 45" aria-hidden="true"><g fill="#ffffff" stroke="#18181b" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M22.5 11.63V6M20 8h5" fill="none" stroke-linejoin="miter"/><path d="M22.5 25s4.5-7.5 3-10.5c0 0-1-2.5-3-2.5s-3 2.5-3 2.5c-1.5 3 3 10.5 3 10.5"/><path d="M11.5 37c5.5 3.5 15.5 3.5 21 0v-7s9-4.5 6-10.5c-4-6.5-13.5-3.5-16 4V27v-3.5c-3.5-7.5-13-10.5-16-4-3 6 5 10 5 10V37z"/><path d="M11.5 30c5.5-3 15.5-3 21 0M11.5 33.5c5.5-3 15.5-3 21 0M11.5 37c5.5-3 15.5-3 21 0" fill="none"/></g></svg>`,
@@ -2298,12 +2374,16 @@
     };
 
     const AVATARS = {
-      cafe:   { idle: "☕", thinking: "🤔", happy: "♞", check: "⚡", win: "♛", lose: "🏳", draw: "🤝" },
-      modern: { idle: "♞", thinking: "···", happy: "♞", check: "!", win: "♛", lose: "○", draw: "=" },
-      imouto: { idle: "( ˙꒳​˙ )", thinking: "( ˘•ω•˘ )", happy: "(✧ω✧)", check: "( >д<)", win: "( ￣▽￣)σ", lose: "(⁄•⁄-⁄•⁄)", draw: "( ･ᴗ･ )" },
+      setup: "( ･ᴗ･ )",
+      idle: "(✧ω✧)",
+      thinking: "( •̀ω•́ )",
+      happy: "(✧ω✧)",
+      check: "( •̀ω•́ )",
+      win: "(๑•̀ㅂ•́)و",
+      lose: "( >д<)",
+      draw: "( ˙꒳​˙ )",
     };
 
-    const STORAGE_THEME_KEY = "mimi-chess-theme";
     const STORAGE_ARROWS_KEY = "mimi-chess-candidate-arrows";
 
     const state = {
@@ -2348,9 +2428,8 @@
       searchDepth: 2,
       temp: 0.15,
       beam: 3,
-      theme: "cafe",
       showMoveArrow: true,
-      mimiMood: "idle",
+      mimiMood: "setup",
       requestSeq: 0,
     };
 
@@ -2408,6 +2487,9 @@
 
     const promoOverlay = document.getElementById("promoOverlay");
     const promoChoices = document.getElementById("promoChoices");
+    const resignOverlay = document.getElementById("resignOverlay");
+    const resignCancelBtn = document.getElementById("resignCancelBtn");
+    const resignConfirmBtn = document.getElementById("resignConfirmBtn");
 
     const thoughtTreeCard = document.getElementById("thoughtTreeCard");
     const treeDepthPill = document.getElementById("treeDepthPill");
@@ -2440,26 +2522,22 @@
       }
     }
 
-    function applyTheme(themeName) {
-      const valid = ["cafe", "modern", "imouto"].includes(themeName) ? themeName : "cafe";
-      state.theme = valid;
-      document.documentElement.setAttribute("data-theme", valid);
-      safeSetStorage(STORAGE_THEME_KEY, valid);
-      document.querySelectorAll("[data-theme-btn]").forEach((btn) => {
-        btn.classList.toggle("active", btn.getAttribute("data-theme-btn") === valid);
-      });
-      updateMimiAvatar();
-      renderArrows();
-      if (state.lastTree) {
-        renderThoughtTree(state.lastTree, state.lastTreeMeta, state.selectedTreeNodeId, { preserveZoom: true });
-      }
+    function updateMimiAvatar() {
+      const moodKey = (state.gamePhase === "setup" && state.mimiMood === "idle") ? "setup" : state.mimiMood;
+      mimiAvatar.textContent = AVATARS[moodKey] || AVATARS.idle;
     }
 
-    function updateMimiAvatar() {
-      const set = AVATARS[state.theme] || AVATARS.cafe;
-      const glyph = set[state.mimiMood] || set.idle;
-      mimiAvatar.textContent = glyph;
-      mimiAvatar.style.fontSize = state.theme === "imouto" ? "11px" : "20px";
+    function openResignModal() {
+      if (state.gamePhase !== "playing") return;
+      resignOverlay.classList.add("open");
+      resignCancelBtn.focus();
+    }
+
+    function closeResignModal(restoreFocus = false) {
+      resignOverlay.classList.remove("open");
+      if (restoreFocus && resignBtn && !resignBtn.disabled) {
+        resignBtn.focus();
+      }
     }
 
     function setMimiReaction(mood, text) {
@@ -2724,7 +2802,7 @@
             const d = buildArrowPath(p1.x, p1.y, p2.x, p2.y, 14, 34, 28);
             if (d) {
               svgParts.push(
-                `<path class="live-arrow-best" d="${d}" fill="${accentColor}" fill-opacity="0.86" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linejoin="round" />`
+                `<path class="live-arrow-best" d="${d}" fill="${accentColor}" fill-opacity="0.86" stroke="rgba(23,16,36,0.9)" stroke-width="3" stroke-linejoin="round" />`
               );
             }
           }
@@ -2741,7 +2819,7 @@
         const d = buildArrowPath(p1.x, p1.y, p2.x, p2.y, 14, 34, 28);
         if (d) {
           svgParts.push(
-            `<path d="${d}" fill="${playedColor}" fill-opacity="0.88" stroke="rgba(255,255,255,0.55)" stroke-width="2" stroke-linejoin="round" />`
+            `<path d="${d}" fill="${playedColor}" fill-opacity="0.88" stroke="rgba(23,16,36,0.9)" stroke-width="3" stroke-linejoin="round" />`
           );
         }
       }
@@ -3519,6 +3597,7 @@
     }
 
     function reactToGameOver() {
+      closeResignModal();
       if (state.status === "checkmate") {
         if (state.winner === state.humanColor) {
           setMimiReaction("lose", "Checkmate! You got me — well played! Want a rematch?");
@@ -4098,6 +4177,7 @@
     }
 
     async function startNewGame(humanColor = state.humanColor) {
+      closeResignModal();
       abortActiveMoveRequest();
       cancelPieceAnimations();
       clearLiveThinkingState({ clearExperts: true });
@@ -4177,10 +4257,6 @@
     }
 
     // Event bindings
-    document.querySelectorAll("[data-theme-btn]").forEach((btn) => {
-      btn.addEventListener("click", () => applyTheme(btn.getAttribute("data-theme-btn")));
-    });
-
     document.querySelectorAll("[data-style]").forEach((btn) => {
       btn.addEventListener("click", () => {
         if (state.gamePhase !== "setup") return;
@@ -4190,7 +4266,20 @@
 
     document.getElementById("newGameBtn").addEventListener("click", () => startNewGame(state.humanColor));
     undoBtn.addEventListener("click", undoMove);
-    resignBtn.addEventListener("click", resignGame);
+    resignBtn.addEventListener("click", openResignModal);
+    resignCancelBtn.addEventListener("click", () => closeResignModal(true));
+    resignConfirmBtn.addEventListener("click", () => {
+      closeResignModal(false);
+      resignGame();
+    });
+    resignOverlay.addEventListener("click", (ev) => {
+      if (ev.target === resignOverlay) closeResignModal(true);
+    });
+    window.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && resignOverlay.classList.contains("open")) {
+        closeResignModal(true);
+      }
+    });
     startGameBtn.addEventListener("click", beginGame);
     document.getElementById("flipBtn").addEventListener("click", () => {
       state.flipped = !state.flipped;
@@ -4305,10 +4394,9 @@
     })();
 
     // Boot
-    const savedTheme = safeGetStorage(STORAGE_THEME_KEY, "cafe");
     state.showMoveArrow = safeGetStorage(STORAGE_ARROWS_KEY, "1") !== "0";
     updateMoveArrowButton();
-    applyTheme(savedTheme);
+    updateMimiAvatar();
     applyPlayStyle("smart");
     checkHealth();
     startNewGame("white");
