@@ -6,9 +6,6 @@
   <meta name="darkreader-lock" />
   <meta name="color-scheme" content="light dark" />
   <title>Mimi-Chess</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Nunito+Sans:wght@400;500;600;700&family=Outfit:wght@500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     /* =========================================================================
        Theme Tokens — Default: Cozy Cafe
@@ -348,7 +345,7 @@
 
     @media (max-width: 880px) {
       main,
-      .tree-section {
+      .under-hood-section {
         max-width: 580px;
       }
       main {
@@ -772,7 +769,7 @@
        ========================================================================= */
     .controls-bar {
       display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
+      grid-template-columns: repeat(3, minmax(0, 1fr));
       gap: 6px;
       margin-top: 10px;
     }
@@ -780,9 +777,6 @@
     @media (max-width: 560px) {
       .controls-bar {
         grid-template-columns: repeat(2, 1fr);
-      }
-      .controls-bar .span-mobile {
-        grid-column: 1 / -1;
       }
     }
 
@@ -829,6 +823,73 @@
       border-color: var(--accent);
       background: var(--accent-soft);
       color: var(--text);
+    }
+
+    button.danger-btn {
+      color: var(--danger);
+      border-color: color-mix(in srgb, var(--danger) 42%, var(--border));
+      background: color-mix(in srgb, var(--danger) 7%, var(--panel-2));
+    }
+
+    button.danger-btn:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--danger) 15%, var(--panel-2));
+      border-color: var(--danger);
+      color: var(--danger);
+    }
+
+    .setup-status-badge {
+      font-family: var(--font-mono);
+      font-size: 0.69rem;
+      font-weight: 700;
+      text-transform: none;
+      letter-spacing: 0;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent);
+      color: var(--text);
+      white-space: nowrap;
+    }
+
+    .setup-status-badge.locked {
+      background: var(--panel-2);
+      border-color: var(--border-strong);
+      color: var(--muted);
+    }
+
+    .card.is-locked .segmented-2 button,
+    .card.is-locked .style-grid button,
+    .card.is-locked input[type="range"] {
+      opacity: 0.58;
+      cursor: not-allowed;
+    }
+
+    .card.is-locked .segmented-2 button.active,
+    .card.is-locked .style-grid button.active {
+      opacity: 0.85;
+    }
+
+    .start-game-btn {
+      width: 100%;
+      margin-top: 12px;
+      padding: 10px 14px;
+      font-size: 0.88rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+    }
+
+    .start-game-btn.is-hidden {
+      display: none;
+    }
+
+    .start-game-btn.nudge {
+      animation: startBtnNudge 0.45s ease-in-out 2;
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+
+    @keyframes startBtnNudge {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.02); }
     }
 
     /* =========================================================================
@@ -1313,9 +1374,12 @@
     }
 
     /* =========================================================================
-       Collapsible "Under the hood" Drawer
+       Unified Collapsible "Under the Hood" Section (Full Width)
        ========================================================================= */
-    details.hood-card {
+    details.under-hood-section {
+      width: 100%;
+      max-width: 1060px;
+      margin-top: 18px;
       background: var(--panel);
       border: 1px solid var(--border);
       border-radius: 6px;
@@ -1323,44 +1387,106 @@
       overflow: hidden;
     }
 
-    details.hood-card summary {
+    @media (max-width: 880px) {
+      details.under-hood-section {
+        max-width: 580px;
+      }
+    }
+
+    summary.under-hood-summary {
       list-style: none;
       cursor: pointer;
-      padding: 12px 16px;
+      padding: 13px 16px;
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      font-size: 0.82rem;
-      font-weight: 700;
-      color: var(--muted);
+      gap: 12px;
       user-select: none;
       transition: background 0.14s, color 0.14s;
     }
 
-    details.hood-card summary::-webkit-details-marker {
+    summary.under-hood-summary::-webkit-details-marker {
       display: none;
     }
 
-    details.hood-card summary:hover {
+    summary.under-hood-summary:hover {
       background: var(--panel-2);
-      color: var(--text);
     }
 
-    .hood-summary-left {
+    .under-hood-summary-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .under-hood-chevron {
+      display: inline-block;
+      font-size: 0.72rem;
+      color: var(--muted);
+      transition: transform 0.16s ease, color 0.14s ease;
+      flex-shrink: 0;
+    }
+
+    details.under-hood-section[open] .under-hood-chevron {
+      transform: rotate(90deg);
+      color: var(--accent);
+    }
+
+    .under-hood-title-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+    }
+
+    .under-hood-title {
+      font-family: var(--font-display);
+      font-size: 0.88rem;
+      font-weight: 700;
+      color: var(--text);
+      line-height: 1.2;
+    }
+
+    .under-hood-subtitle {
+      font-size: 0.74rem;
+      color: var(--muted);
+      line-height: 1.25;
+    }
+
+    .under-hood-summary-right {
       display: inline-flex;
+      flex-wrap: wrap;
       align-items: center;
       gap: 8px;
     }
 
-    .hood-chevron {
-      display: inline-block;
-      font-size: 0.7rem;
-      transition: transform 0.16s ease;
+    .hood-thinking-pill {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 0.71rem;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      white-space: nowrap;
     }
 
-    details.hood-card[open] .hood-chevron {
-      transform: rotate(90deg);
+    .hood-thinking-pill.active {
+      display: inline-flex;
+    }
+
+    .hood-thinking-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      animation: treePulse 1.2s ease-in-out infinite;
     }
 
     .mode-chip {
@@ -1374,13 +1500,38 @@
       color: var(--text);
     }
 
-    .hood-body {
-      padding: 0 16px 14px;
+    .under-hood-body {
+      padding: 14px 16px 16px;
       border-top: 1px solid var(--border);
+      background: var(--bg);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .under-hood-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+      align-items: start;
+    }
+
+    @media (max-width: 979px) {
+      .under-hood-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+
+    @media (max-width: 639px) {
+      .under-hood-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .hood-body {
       display: flex;
       flex-direction: column;
       gap: 10px;
-      padding-top: 12px;
     }
 
     .hood-grid {
@@ -1436,12 +1587,6 @@
     /* =========================================================================
        Mimi's Thought Tree Section (Full Width)
        ========================================================================= */
-    .tree-section {
-      width: 100%;
-      max-width: 1060px;
-      margin-top: 18px;
-    }
-
     .tree-card {
       background: var(--panel);
       border: 1px solid var(--border);
@@ -1630,9 +1775,11 @@
       .thinking-dots span,
       .board-card.thinking .board-thinking-bar::after,
       .tree-pulse-dot,
+      .hood-thinking-dot,
       .cand-pill-checking,
       .live-arrow-checking,
-      .live-arrow-best {
+      .live-arrow-best,
+      .start-game-btn.nudge {
         animation: none;
       }
       .expert-bar,
@@ -1867,19 +2014,20 @@
 
         <div class="controls-bar">
           <button class="primary" id="newGameBtn" type="button">New Game</button>
-          <button id="undoBtn" type="button">Undo</button>
+          <button id="undoBtn" type="button" disabled>Undo</button>
+          <button id="resignBtn" class="danger-btn" type="button" disabled>Resign</button>
           <button id="flipBtn" type="button">Flip Board</button>
           <button id="copyPgnBtn" type="button">Copy PGN</button>
-          <button id="candArrowsBtn" class="active span-mobile" type="button">Arrows: On</button>
+          <button id="candArrowsBtn" class="active" type="button">Move Arrow: On</button>
         </div>
       </div>
     </section>
 
     <aside class="side-col">
-      <div class="card">
+      <div class="card" id="matchSetupCard">
         <div class="card-title">
           <span>Match Setup</span>
-          <span id="sideSummary" style="text-transform:none;font-weight:600;">You: White</span>
+          <span class="setup-status-badge" id="setupStatusBadge">Choose &amp; Start</span>
         </div>
 
         <div class="segmented-2">
@@ -1889,6 +2037,7 @@
 
         <div class="card-title" style="margin-bottom:7px;">
           <span>Mimi's Play Style</span>
+          <span id="sideSummary" style="text-transform:none;font-weight:600;">You: White</span>
         </div>
 
         <div class="style-grid" role="group" aria-label="Play style">
@@ -1937,29 +2086,8 @@
             <div class="slider-sub">How many top moves Mimi explores at each turn (higher = spots trickier lines, slower)</div>
           </div>
         </div>
-      </div>
 
-      <div class="card">
-        <div class="card-title">
-          <span>Mimi's Top Ideas</span>
-          <span id="lastMoveTag" style="font-family:var(--font-mono);color:var(--text);">--</span>
-        </div>
-        <div class="cand-list" id="candList">
-          <div class="cand-empty">Play a move to see what Mimi is considering.</div>
-        </div>
-        <div class="arrow-legend">
-          <span class="legend-item"><span class="legend-swatch"></span>Played move arrow</span>
-          <span id="arrowsLegendState">Candidate arrows shown</span>
-        </div>
-      </div>
-
-      <div class="card" id="expertsCard">
-        <div class="card-title">
-          <span>Skill Experts</span>
-          <span class="brain-badge" id="brainBadge">--</span>
-        </div>
-        <div class="expert-status-line" id="expertStatusLine">Checking brain...</div>
-        <div class="experts-list" id="expertsList"></div>
+        <button class="primary start-game-btn" id="startGameBtn" type="button">Start Game</button>
       </div>
 
       <div class="card">
@@ -1971,101 +2099,140 @@
           <span class="move-num" style="grid-column: 1 / -1;">No moves yet.</span>
         </div>
       </div>
-
-      <details class="hood-card" id="hoodDrawer">
-        <summary>
-          <span class="hood-summary-left">
-            <span class="hood-chevron">▶</span>
-            <span>Under the hood</span>
-          </span>
-          <span class="mode-chip" id="modelModeChip">--</span>
-        </summary>
-        <div class="hood-body">
-          <div class="pv-box">
-            <div class="pv-head">Thinking Line (PV)</div>
-            <div class="pv-line" id="pvLine">--</div>
-          </div>
-
-          <div class="hood-grid">
-            <div class="hood-stat">
-              <div class="k">Nodes Searched</div>
-              <div class="v" id="nodesVal">0</div>
-            </div>
-            <div class="hood-stat">
-              <div class="k">Eval (cp)</div>
-              <div class="v" id="evalVal">--</div>
-            </div>
-            <div class="hood-stat">
-              <div class="k">Latency</div>
-              <div class="v" id="latencyVal">-- ms</div>
-            </div>
-            <div class="hood-stat">
-              <div class="k">Engine Params</div>
-              <div class="v" id="paramsVal">R4 · D2 · B3 · T0.15</div>
-            </div>
-          </div>
-        </div>
-      </details>
     </aside>
   </main>
 
-  <section class="tree-section" aria-label="Search Tree">
-    <div class="tree-card" id="thoughtTreeCard">
-      <div class="tree-header">
-        <div class="tree-title-group">
-          <span class="tree-title">Search Tree</span>
-          <span class="tree-searching-badge" id="treeSearchingBadge" aria-live="polite">
-            <span class="tree-pulse-dot" aria-hidden="true"></span>
-            Searching…
-          </span>
-        </div>
-
-        <div class="tree-header-right">
-          <div class="tree-meta">
-            <span class="tree-pill" id="treeDepthPill">Depth --</span>
-            <span class="tree-pill" id="treeNodesPill">0 nodes</span>
-            <span class="tree-pill time" id="treeTimePill">-- ms</span>
-          </div>
-
-          <div class="tree-zoom-group" role="group" aria-label="Tree zoom controls">
-            <button class="tree-zoom-btn" id="treeZoomOutBtn" type="button" title="Zoom out" aria-label="Zoom out">−</button>
-            <span class="tree-zoom-readout" id="treeZoomReadout">100%</span>
-            <button class="tree-zoom-btn" id="treeZoomInBtn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
-            <button class="tree-zoom-btn" id="treeZoomFitBtn" type="button" title="Fit tree to viewport">Fit</button>
-            <button class="tree-zoom-btn" id="treeZoomResetBtn" type="button" title="Reset zoom to 100%">1:1</button>
-          </div>
+  <details class="under-hood-section" id="underHoodDrawer">
+    <summary class="under-hood-summary">
+      <div class="under-hood-summary-left">
+        <span class="under-hood-chevron" aria-hidden="true">▶</span>
+        <div class="under-hood-title-wrap">
+          <span class="under-hood-title">Under the Hood</span>
+          <span class="under-hood-subtitle">Live thinking moves, skill experts, telemetry &amp; search tree</span>
         </div>
       </div>
-
-      <div class="tree-viewport" id="treeViewport">
-        <div class="tree-empty">Play a move to explore Mimi's thought tree.</div>
-      </div>
-
-      <div class="tree-inspector">
-        <div class="tree-insp-item insp-line">
-          <div class="tree-insp-k">Selected line</div>
-          <div class="tree-insp-v accent" id="treeLineVal">--</div>
-        </div>
-        <div class="tree-insp-item">
-          <div class="tree-insp-k">Prior %</div>
-          <div class="tree-insp-v" id="treePriorVal">--</div>
-        </div>
-        <div class="tree-insp-item">
-          <div class="tree-insp-k">Eval</div>
-          <div class="tree-insp-v" id="treeEvalVal">--</div>
-        </div>
-      </div>
-
-      <div class="tree-legend">
-        <span class="tree-legend-group">
-          <span><span class="tree-swatch" style="background:var(--tree-edge-pv);"></span>PV line</span>
-          <span><span class="tree-swatch" style="background:var(--tree-node-you-border);"></span>Your reply</span>
-          <span><span class="tree-swatch" style="background:var(--tree-node-sel-ring);"></span>Selected</span>
+      <div class="under-hood-summary-right">
+        <span class="hood-thinking-pill" id="hoodThinkingPill" aria-live="polite">
+          <span class="hood-thinking-dot" aria-hidden="true"></span>
+          Thinking…
         </span>
-        <span>Click any node to inspect · Drag to pan · Ctrl+Scroll to zoom</span>
+        <span class="mode-chip" id="modelModeChip">--</span>
+      </div>
+    </summary>
+
+    <div class="under-hood-body">
+      <div class="under-hood-grid">
+        <div class="card">
+          <div class="card-title">
+            <span>Mimi's Top Ideas</span>
+            <span id="lastMoveTag" style="font-family:var(--font-mono);color:var(--text);">--</span>
+          </div>
+          <div class="cand-list" id="candList">
+            <div class="cand-empty">Play a move to see what Mimi is considering.</div>
+          </div>
+          <div class="arrow-legend">
+            <span class="legend-item"><span class="legend-swatch"></span>Played move arrow</span>
+          </div>
+        </div>
+
+        <div class="card" id="expertsCard">
+          <div class="card-title">
+            <span>Skill Experts</span>
+            <span class="brain-badge" id="brainBadge">--</span>
+          </div>
+          <div class="expert-status-line" id="expertStatusLine">Checking brain...</div>
+          <div class="experts-list" id="expertsList"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>Engine Telemetry</span>
+          </div>
+          <div class="hood-body">
+            <div class="pv-box">
+              <div class="pv-head">Thinking Line (PV)</div>
+              <div class="pv-line" id="pvLine">--</div>
+            </div>
+
+            <div class="hood-grid">
+              <div class="hood-stat">
+                <div class="k">Nodes Searched</div>
+                <div class="v" id="nodesVal">0</div>
+              </div>
+              <div class="hood-stat">
+                <div class="k">Eval (cp)</div>
+                <div class="v" id="evalVal">--</div>
+              </div>
+              <div class="hood-stat">
+                <div class="k">Latency</div>
+                <div class="v" id="latencyVal">-- ms</div>
+              </div>
+              <div class="hood-stat">
+                <div class="k">Engine Params</div>
+                <div class="v" id="paramsVal">R4 · D2 · B3 · T0.15</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="tree-card" id="thoughtTreeCard" aria-label="Search Tree">
+        <div class="tree-header">
+          <div class="tree-title-group">
+            <span class="tree-title">Search Tree</span>
+            <span class="tree-searching-badge" id="treeSearchingBadge" aria-live="polite">
+              <span class="tree-pulse-dot" aria-hidden="true"></span>
+              Searching…
+            </span>
+          </div>
+
+          <div class="tree-header-right">
+            <div class="tree-meta">
+              <span class="tree-pill" id="treeDepthPill">Depth --</span>
+              <span class="tree-pill" id="treeNodesPill">0 nodes</span>
+              <span class="tree-pill time" id="treeTimePill">-- ms</span>
+            </div>
+
+            <div class="tree-zoom-group" role="group" aria-label="Tree zoom controls">
+              <button class="tree-zoom-btn" id="treeZoomOutBtn" type="button" title="Zoom out" aria-label="Zoom out">−</button>
+              <span class="tree-zoom-readout" id="treeZoomReadout">100%</span>
+              <button class="tree-zoom-btn" id="treeZoomInBtn" type="button" title="Zoom in" aria-label="Zoom in">+</button>
+              <button class="tree-zoom-btn" id="treeZoomFitBtn" type="button" title="Fit tree to viewport">Fit</button>
+              <button class="tree-zoom-btn" id="treeZoomResetBtn" type="button" title="Reset zoom to 100%">1:1</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="tree-viewport" id="treeViewport">
+          <div class="tree-empty">Play a move to explore Mimi's thought tree.</div>
+        </div>
+
+        <div class="tree-inspector">
+          <div class="tree-insp-item insp-line">
+            <div class="tree-insp-k">Selected line</div>
+            <div class="tree-insp-v accent" id="treeLineVal">--</div>
+          </div>
+          <div class="tree-insp-item">
+            <div class="tree-insp-k">Prior %</div>
+            <div class="tree-insp-v" id="treePriorVal">--</div>
+          </div>
+          <div class="tree-insp-item">
+            <div class="tree-insp-k">Eval</div>
+            <div class="tree-insp-v" id="treeEvalVal">--</div>
+          </div>
+        </div>
+
+        <div class="tree-legend">
+          <span class="tree-legend-group">
+            <span><span class="tree-swatch" style="background:var(--tree-edge-pv);"></span>PV line</span>
+            <span><span class="tree-swatch" style="background:var(--tree-node-you-border);"></span>Your reply</span>
+            <span><span class="tree-swatch" style="background:var(--tree-node-sel-ring);"></span>Selected</span>
+          </span>
+          <span>Click any node to inspect · Drag to pan · Ctrl+Scroll to zoom</span>
+        </div>
       </div>
     </div>
-  </section>
+  </details>
 
   <div class="promo-overlay" id="promoOverlay" role="dialog" aria-modal="true" aria-label="Choose promotion piece">
     <div class="promo-box">
@@ -2093,6 +2260,7 @@
 
     const PRESETS = {
       casual: {
+        label: "Casual",
         temp: 0.45,
         loops: 4,
         depth: 0,
@@ -2100,6 +2268,7 @@
         desc: "Relaxed and creative — instant neural intuition.",
       },
       smart: {
+        label: "Smart",
         temp: 0.15,
         loops: 4,
         depth: 2,
@@ -2107,6 +2276,7 @@
         desc: "Balanced and thoughtful — looks 2 moves ahead.",
       },
       deep: {
+        label: "Deep Think",
         temp: 0.05,
         loops: 4,
         depth: 4,
@@ -2114,6 +2284,7 @@
         desc: "Focused and sharp — calculates 4 plies deep.",
       },
       challenge: {
+        label: "Challenge",
         temp: 0.0,
         loops: 4,
         depth: 6,
@@ -2121,6 +2292,7 @@
         desc: "Maximum strength — 6-ply lookahead across top 5 candidate moves.",
       },
       custom: {
+        label: "Custom",
         desc: "Fine-tune creativity, thinking passes, lookahead, and candidate moves.",
       },
     };
@@ -2135,6 +2307,7 @@
     const STORAGE_ARROWS_KEY = "mimi-chess-candidate-arrows";
 
     const state = {
+      gamePhase: "setup", // "setup" | "playing" | "ended"
       moves: [],
       sanHistory: [],
       fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
@@ -2176,7 +2349,7 @@
       temp: 0.15,
       beam: 3,
       theme: "cafe",
-      showCandidateArrows: true,
+      showMoveArrow: true,
       mimiMood: "idle",
       requestSeq: 0,
     };
@@ -2192,6 +2365,9 @@
     const mimiMs = document.getElementById("mimiMs");
     const turnTag = document.getElementById("turnTag");
 
+    const matchSetupCard = document.getElementById("matchSetupCard");
+    const setupStatusBadge = document.getElementById("setupStatusBadge");
+    const startGameBtn = document.getElementById("startGameBtn");
     const playWhiteBtn = document.getElementById("playWhiteBtn");
     const playBlackBtn = document.getElementById("playBlackBtn");
     const sideSummary = document.getElementById("sideSummary");
@@ -2208,14 +2384,16 @@
     const tempSlider = document.getElementById("tempSlider");
     const tempVal = document.getElementById("tempVal");
 
+    const underHoodDrawer = document.getElementById("underHoodDrawer");
+    const hoodThinkingPill = document.getElementById("hoodThinkingPill");
     const candList = document.getElementById("candList");
     const lastMoveTag = document.getElementById("lastMoveTag");
     const brainBadge = document.getElementById("brainBadge");
     const expertStatusLine = document.getElementById("expertStatusLine");
     const expertsList = document.getElementById("expertsList");
-    const arrowsLegendState = document.getElementById("arrowsLegendState");
     const candArrowsBtn = document.getElementById("candArrowsBtn");
     const undoBtn = document.getElementById("undoBtn");
+    const resignBtn = document.getElementById("resignBtn");
     const copyPgnBtn = document.getElementById("copyPgnBtn");
 
     const movesLog = document.getElementById("movesLog");
@@ -2305,6 +2483,12 @@
     }
 
     function renderTurnTag() {
+      if (state.gamePhase === "setup") {
+        turnTag.className = "turn-tag";
+        turnTag.textContent = "Match Setup";
+        return;
+      }
+
       if (state.status === "ongoing" && state.busy) {
         if (!turnTag.classList.contains("thinking")) {
           turnTag.className = "turn-tag thinking";
@@ -2329,6 +2513,9 @@
         } else {
           turnTag.textContent = "Mimi's turn";
         }
+      } else if (state.status === "resigned") {
+        turnTag.textContent = "You resigned — Mimi wins";
+        turnTag.classList.add("check");
       } else if (state.status === "checkmate") {
         turnTag.textContent = state.winner === state.humanColor ? "You won!" : "Checkmate";
         turnTag.classList.add("check");
@@ -2342,6 +2529,7 @@
       boardCard.classList.toggle("thinking", active);
       thoughtTreeCard.classList.toggle("searching", active);
       mimiBar.classList.toggle("thinking", active || state.mimiMood === "thinking");
+      hoodThinkingPill.classList.toggle("active", active);
 
       if (active) {
         if (state.thinkingTimerId !== null) {
@@ -2358,6 +2546,56 @@
         state.thinkingStartedAt = null;
         renderTurnTag();
       }
+    }
+
+    function syncPhaseUI() {
+      const isSetup = state.gamePhase === "setup";
+      const isPlaying = state.gamePhase === "playing";
+      const isEnded = state.gamePhase === "ended";
+      const preset = PRESETS[state.style] || PRESETS.smart;
+      const styleLabel = preset.label || "Smart";
+
+      matchSetupCard.classList.toggle("is-locked", !isSetup);
+      setupStatusBadge.classList.toggle("locked", !isSetup);
+      if (isSetup) {
+        setupStatusBadge.textContent = "Choose & Start";
+      } else if (isPlaying) {
+        setupStatusBadge.textContent = `Locked · ${styleLabel}`;
+      } else {
+        setupStatusBadge.textContent = "Finished";
+      }
+
+      playWhiteBtn.disabled = !isSetup;
+      playBlackBtn.disabled = !isSetup;
+      document.querySelectorAll("[data-style]").forEach((btn) => {
+        btn.disabled = !isSetup;
+      });
+      tempSlider.disabled = !isSetup;
+      loopsSlider.disabled = !isSetup;
+      searchDepthSlider.disabled = !isSetup;
+      beamSlider.disabled = !isSetup;
+
+      if (isSetup) {
+        startGameBtn.textContent = "Start Game";
+        startGameBtn.classList.remove("is-hidden");
+        startGameBtn.disabled = false;
+      } else if (isEnded) {
+        startGameBtn.textContent = "Play Again";
+        startGameBtn.classList.remove("is-hidden");
+        startGameBtn.disabled = false;
+      } else {
+        startGameBtn.classList.add("is-hidden");
+        startGameBtn.disabled = true;
+      }
+
+      resignBtn.disabled = !isPlaying;
+
+      const canUndo = isPlaying && !state.busy && (
+        (state.humanColor === "white" && state.moves.length >= 1) ||
+        (state.humanColor === "black" && state.moves.length >= 2)
+      );
+      undoBtn.disabled = !canUndo;
+      renderTurnTag();
     }
 
     function updateParamsDisplay() {
@@ -2473,77 +2711,29 @@
     }
 
     function renderArrows() {
-      const candVars = ["--cand-1", "--cand-2", "--cand-3"];
       const playedColor = getCssVar("--arrow-played") || "#15803d";
       const accentColor = getCssVar("--accent") || playedColor;
-      const warnColor = getCssVar("--warn") || "#d97706";
       const svgParts = [];
 
       if (state.thinking) {
-        if (state.showCandidateArrows && state.liveCandidates.length > 0) {
-          const ghosts = state.liveCandidates.slice(0, 4);
-          for (let i = ghosts.length - 1; i >= 0; i--) {
-            const item = ghosts[i];
-            if (!item || !item.uci || item.uci.length < 4) continue;
-            if (item.uci === state.liveBestUci || item.uci === state.liveCurrentUci) continue;
-            const p1 = squareCenter(item.uci.slice(0, 2));
-            const p2 = squareCenter(item.uci.slice(2, 4));
-            const d = buildArrowPath(p1.x, p1.y, p2.x, p2.y, 8, 22, 18);
-            if (!d) continue;
-            const color = getCssVar(candVars[i] || "--cand-3") || "#059669";
-            svgParts.push(
-              `<path d="${d}" fill="${color}" fill-opacity="0.22" stroke="rgba(0,0,0,0.14)" stroke-width="1" stroke-linejoin="round" />`
-            );
+        if (state.showMoveArrow && underHoodDrawer.open) {
+          const mainLiveUci = state.liveBestUci || state.liveCurrentUci;
+          if (mainLiveUci && mainLiveUci.length >= 4) {
+            const p1 = squareCenter(mainLiveUci.slice(0, 2));
+            const p2 = squareCenter(mainLiveUci.slice(2, 4));
+            const d = buildArrowPath(p1.x, p1.y, p2.x, p2.y, 14, 34, 28);
+            if (d) {
+              svgParts.push(
+                `<path class="live-arrow-best" d="${d}" fill="${accentColor}" fill-opacity="0.86" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linejoin="round" />`
+              );
+            }
           }
         }
-
-        if (state.liveCurrentUci && state.liveCurrentUci.length >= 4 && state.liveCurrentUci !== state.liveBestUci) {
-          const p1 = squareCenter(state.liveCurrentUci.slice(0, 2));
-          const p2 = squareCenter(state.liveCurrentUci.slice(2, 4));
-          const d = buildArrowPath(p1.x, p1.y, p2.x, p2.y, 11, 28, 24);
-          if (d) {
-            svgParts.push(
-              `<path class="live-arrow-checking" d="${d}" fill="${warnColor}" fill-opacity="0.34" stroke="${warnColor}" stroke-width="3" stroke-linejoin="round" />`
-            );
-          }
-        }
-
-        if (state.liveBestUci && state.liveBestUci.length >= 4) {
-          const p1 = squareCenter(state.liveBestUci.slice(0, 2));
-          const p2 = squareCenter(state.liveBestUci.slice(2, 4));
-          const d = buildArrowPath(p1.x, p1.y, p2.x, p2.y, 14, 34, 28);
-          if (d) {
-            svgParts.push(
-              `<path class="live-arrow-best" d="${d}" fill="${accentColor}" fill-opacity="0.86" stroke="rgba(255,255,255,0.6)" stroke-width="2" stroke-linejoin="round" />`
-            );
-          }
-        }
-
         arrowLayer.innerHTML = svgParts.join("");
         return;
       }
 
-      if (state.showCandidateArrows && state.lastTopK.length > 0) {
-        // Draw lower-ranked candidates first so higher-ranked ones sit on top
-        for (let i = state.lastTopK.length - 1; i >= 0; i--) {
-          const item = state.lastTopK[i];
-          if (!item || !item.uci || item.uci.length < 4) continue;
-          const fromSq = item.uci.slice(0, 2);
-          const toSq = item.uci.slice(2, 4);
-          const p1 = squareCenter(fromSq);
-          const p2 = squareCenter(toSq);
-          const d = buildArrowPath(p1.x, p1.y, p2.x, p2.y, 10, 26, 22);
-          if (!d) continue;
-          const color = getCssVar(candVars[i] || "--cand-3") || "#059669";
-          const prob = typeof item.prob === "number" ? item.prob : 0.33;
-          const opacity = Math.max(0.28, Math.min(0.82, 0.26 + prob * 0.62));
-          svgParts.push(
-            `<path d="${d}" fill="${color}" fill-opacity="${opacity.toFixed(2)}" stroke="rgba(0,0,0,0.22)" stroke-width="1.5" stroke-linejoin="round" />`
-          );
-        }
-      }
-
-      if (state.mimiLastMove && state.mimiLastMove.length >= 4) {
+      if (state.showMoveArrow && state.mimiLastMove && state.mimiLastMove.length >= 4) {
         const fromSq = state.mimiLastMove.slice(0, 2);
         const toSq = state.mimiLastMove.slice(2, 4);
         const p1 = squareCenter(fromSq);
@@ -2753,14 +2943,8 @@
         }
       }
 
-      // Turn status badge
-      renderTurnTag();
-
-      const canUndo = !state.busy && (
-        (state.humanColor === "white" && state.moves.length >= 1) ||
-        (state.humanColor === "black" && state.moves.length >= 2)
-      );
-      undoBtn.disabled = !canUndo;
+      // Turn status badge & phase controls
+      syncPhaseUI();
 
       renderArrows();
 
@@ -2779,8 +2963,8 @@
       let html = "";
       for (let i = 0; i < count; i += 2) {
         const num = Math.floor(i / 2) + 1;
-        const w = state.sanHistory[i] || "";
-        const b = state.sanHistory[i + 1] || "";
+        const w = escapeHtml(state.sanHistory[i] || "");
+        const b = escapeHtml(state.sanHistory[i + 1] || "");
         const wCls = i === count - 1 ? ' class="move-latest"' : "";
         const bCls = i + 1 === count - 1 ? ' class="move-latest"' : "";
         html += `<span class="move-num">${num}.</span><span${wCls}>${w}</span><span${bCls}>${b}</span>`;
@@ -2806,8 +2990,8 @@
             <div class="cand-head">
               <span class="cand-left">
                 <span class="cand-dot" style="background:${col}"></span>
-                <strong>${item.san}</strong>
-                <span style="color:var(--muted)">(${item.uci})</span>
+                <strong>${escapeHtml(item.san)}</strong>
+                <span style="color:var(--muted)">(${escapeHtml(item.uci)})</span>
                 ${isPlayed ? '<span class="played-pill">Played</span>' : ""}
               </span>
               <span>${pct.toFixed(1)}%</span>
@@ -3471,6 +3655,9 @@
       state.inCheck = data.in_check;
       state.legalMoves = data.legal_moves || [];
       state.sanHistory = data.san_history || [];
+      if (state.gamePhase === "playing" && state.status !== "ongoing") {
+        state.gamePhase = "ended";
+      }
       renderBoard(animateUci);
       renderMovesLog();
       return true;
@@ -3674,6 +3861,9 @@
         state.inCheck = data.in_check;
         state.legalMoves = data.legal_moves || [];
         state.sanHistory = data.san_history || state.sanHistory;
+        if (state.gamePhase === "playing" && state.status !== "ongoing") {
+          state.gamePhase = "ended";
+        }
 
         if (typeof data.ms === "number") {
           state.lastMs = data.ms;
@@ -3719,8 +3909,19 @@
       }
     }
 
+    function nudgeStartGameButton() {
+      startGameBtn.classList.remove("nudge");
+      void startGameBtn.offsetWidth;
+      startGameBtn.classList.add("nudge");
+      setMimiReaction("idle", "Pick your color and difficulty, then click Start Game!");
+    }
+
     async function onSquareClick(sq, pieces, targetMap) {
-      if (state.busy || state.status !== "ongoing" || state.turn !== state.humanColor) return;
+      if (state.gamePhase === "setup") {
+        nudgeStartGameButton();
+        return;
+      }
+      if (state.gamePhase !== "playing" || state.busy || state.status !== "ongoing" || state.turn !== state.humanColor) return;
 
       if (targetMap.has(sq)) {
         const candidates = targetMap.get(sq);
@@ -3754,7 +3955,7 @@
     }
 
     async function undoMove() {
-      if (state.busy) return;
+      if (state.gamePhase !== "playing" || state.busy) return;
       let pliesToPop = 0;
       if (state.turn === state.humanColor && state.moves.length >= 2) {
         pliesToPop = 2;
@@ -3785,12 +3986,32 @@
       setMimiReaction("idle", "No problem — let's rewind and try another line!");
     }
 
+    function resignGame() {
+      if (state.gamePhase !== "playing") return;
+      state.requestSeq++;
+      abortActiveMoveRequest();
+      cancelPieceAnimations();
+      clearLiveThinkingState();
+      state.busy = false;
+      state.thinking = false;
+      state.gamePhase = "ended";
+      state.status = "resigned";
+      state.winner = state.humanColor === "white" ? "black" : "white";
+      state.legalMoves = [];
+      state.selectedSq = null;
+      setThinkingUI(false);
+      renderCandidates(state.lastTopK, state.mimiLastMove);
+      setMimiReaction("win", "You resigned — good game! Click New Game whenever you want a rematch.");
+      syncPhaseUI();
+      renderBoard();
+    }
+
     function buildPgn() {
       const today = new Date().toISOString().slice(0, 10).replaceAll("-", ".");
       const whiteName = state.humanColor === "white" ? "You" : "Mimi";
       const blackName = state.humanColor === "black" ? "You" : "Mimi";
       let result = "*";
-      if (state.status === "checkmate") {
+      if (state.status === "checkmate" || state.status === "resigned") {
         result = state.winner === "white" ? "1-0" : "0-1";
       } else if (state.status !== "ongoing") {
         result = "1/2-1/2";
@@ -3840,18 +4061,47 @@
       }
     }
 
-    function updateCandidateArrowsButton() {
-      candArrowsBtn.classList.toggle("active", state.showCandidateArrows);
-      candArrowsBtn.textContent = state.showCandidateArrows ? "Arrows: On" : "Arrows: Off";
-      arrowsLegendState.textContent = state.showCandidateArrows
-        ? "Candidate arrows shown"
-        : "Candidate arrows hidden";
+    function updateMoveArrowButton() {
+      candArrowsBtn.classList.toggle("active", state.showMoveArrow);
+      candArrowsBtn.textContent = state.showMoveArrow ? "Move Arrow: On" : "Move Arrow: Off";
+    }
+
+    function selectHumanColor(humanColor) {
+      if (state.gamePhase !== "setup") return;
+      state.humanColor = humanColor;
+      state.flipped = humanColor === "black";
+      playWhiteBtn.classList.toggle("active", humanColor === "white");
+      playBlackBtn.classList.toggle("active", humanColor === "black");
+      sideSummary.textContent = humanColor === "white" ? "You: White" : "You: Black";
+      renderBoard();
+    }
+
+    async function beginGame() {
+      if (state.gamePhase === "ended") {
+        await startNewGame(state.humanColor);
+        return;
+      }
+      if (state.gamePhase !== "setup") return;
+      state.gamePhase = "playing";
+      state.selectedSq = null;
+      syncPhaseUI();
+
+      const ok = await syncState();
+      if (!ok) return;
+
+      if (state.humanColor === "black") {
+        setMimiReaction("thinking", "I'll open as White — give me a second...");
+        await requestMimiMove();
+      } else {
+        setMimiReaction("idle", "Game on! Make your opening move.");
+      }
     }
 
     async function startNewGame(humanColor = state.humanColor) {
       abortActiveMoveRequest();
       cancelPieceAnimations();
       clearLiveThinkingState({ clearExperts: true });
+      state.gamePhase = "setup";
       state.humanColor = humanColor;
       state.flipped = humanColor === "black";
       state.moves = [];
@@ -3877,15 +4127,11 @@
       playBlackBtn.classList.toggle("active", humanColor === "black");
       sideSummary.textContent = humanColor === "white" ? "You: White" : "You: Black";
 
+      syncPhaseUI();
       const ok = await syncState();
       if (!ok) return;
 
-      if (state.humanColor === "black") {
-        setMimiReaction("thinking", "I'll open as White — give me a second...");
-        await requestMimiMove();
-      } else {
-        setMimiReaction("idle", "Ready when you are! Make your opening move.");
-      }
+      setMimiReaction("idle", "Pick your color and difficulty, then click Start Game!");
     }
 
     async function checkHealth() {
@@ -3936,39 +4182,55 @@
     });
 
     document.querySelectorAll("[data-style]").forEach((btn) => {
-      btn.addEventListener("click", () => applyPlayStyle(btn.getAttribute("data-style")));
+      btn.addEventListener("click", () => {
+        if (state.gamePhase !== "setup") return;
+        applyPlayStyle(btn.getAttribute("data-style"));
+      });
     });
 
     document.getElementById("newGameBtn").addEventListener("click", () => startNewGame(state.humanColor));
     undoBtn.addEventListener("click", undoMove);
+    resignBtn.addEventListener("click", resignGame);
+    startGameBtn.addEventListener("click", beginGame);
     document.getElementById("flipBtn").addEventListener("click", () => {
       state.flipped = !state.flipped;
       renderBoard();
     });
     copyPgnBtn.addEventListener("click", copyPgn);
     candArrowsBtn.addEventListener("click", () => {
-      state.showCandidateArrows = !state.showCandidateArrows;
-      safeSetStorage(STORAGE_ARROWS_KEY, state.showCandidateArrows ? "1" : "0");
-      updateCandidateArrowsButton();
+      state.showMoveArrow = !state.showMoveArrow;
+      safeSetStorage(STORAGE_ARROWS_KEY, state.showMoveArrow ? "1" : "0");
+      updateMoveArrowButton();
       renderArrows();
     });
 
-    playWhiteBtn.addEventListener("click", () => startNewGame("white"));
-    playBlackBtn.addEventListener("click", () => startNewGame("black"));
+    underHoodDrawer.addEventListener("toggle", () => {
+      if (underHoodDrawer.open && state.lastTree) {
+        requestAnimationFrame(() => fitTreeToViewport());
+      }
+      renderArrows();
+    });
+
+    playWhiteBtn.addEventListener("click", () => selectHumanColor("white"));
+    playBlackBtn.addEventListener("click", () => selectHumanColor("black"));
 
     loopsSlider.addEventListener("input", () => {
+      if (state.gamePhase !== "setup") return;
       state.loops = parseInt(loopsSlider.value, 10);
       updateParamsDisplay();
     });
     searchDepthSlider.addEventListener("input", () => {
+      if (state.gamePhase !== "setup") return;
       state.searchDepth = parseInt(searchDepthSlider.value, 10);
       updateParamsDisplay();
     });
     beamSlider.addEventListener("input", () => {
+      if (state.gamePhase !== "setup") return;
       state.beam = parseInt(beamSlider.value, 10);
       updateParamsDisplay();
     });
     tempSlider.addEventListener("input", () => {
+      if (state.gamePhase !== "setup") return;
       state.temp = parseFloat(tempSlider.value);
       updateParamsDisplay();
     });
@@ -4044,8 +4306,8 @@
 
     // Boot
     const savedTheme = safeGetStorage(STORAGE_THEME_KEY, "cafe");
-    state.showCandidateArrows = safeGetStorage(STORAGE_ARROWS_KEY, "1") !== "0";
-    updateCandidateArrowsButton();
+    state.showMoveArrow = safeGetStorage(STORAGE_ARROWS_KEY, "1") !== "0";
+    updateMoveArrowButton();
     applyTheme(savedTheme);
     applyPlayStyle("smart");
     checkHealth();
