@@ -2842,6 +2842,8 @@ def test_sf_distill_eval_and_cone_training() -> None:
     assert empty_metrics == {
         "sf_val_ce": 0.0,
         "sf_val_top1": 0.0,
+        "sf_val_top3": 0.0,
+        "sf_val_entropy": 0.0,
         "sf_val_activation_rate": 0.0,
     }
 
@@ -3260,3 +3262,400 @@ def test_v35_fresh_distill_sf_val_gate_and_cli(tmp_path: Path) -> None:
     assert overrides.cp_loss_weighting is False
     assert overrides.max_fresh_pool == 1024
     assert overrides.sf_val_games == 4
+
+
+def test_v36_evaluate_sf_distill_top3_and_entropy() -> None:
+    model = _make_tiny_model(seed=2601)
+
+    empty_metrics = evaluate_sf_distill_set(model, [], loops=2, batch_size=4)
+    assert empty_metrics == {
+        "sf_val_ce": 0.0,
+        "sf_val_top1": 0.0,
+        "sf_val_top3": 0.0,
+        "sf_val_entropy": 0.0,
+        "sf_val_activation_rate": 0.0,
+    }
+
+    id_to_move = {v: k for k, v in MOVE_TO_ID.items()}
+    boards: list[chess.Board] = []
+    for _, ucis in DIVERSE_OPENINGS[:4]:
+        b = chess.Board()
+        for uci in ucis:
+            b.push(chess.Move.from_uci(uci))
+        boards.append(b)
+
+    prompts = torch.tensor(
+        [encode_fen_prompt(b) for b in boards],
+        dtype=torch.long,
+    )
+    with torch.no_grad():
+        logits = model(prompts, n_loops=2)[:, -1, :].float()
+        top3_ids = torch.topk(logits, k=3, dim=-1).indices
+
+    # Find a board whose exact 2nd-highest logit is a valid move token so top3 > top1
+    second_move_uci: str | None = None
+    second_idx = 0
+    for i in range(len(boards)):
+        cand_id = int(top3_ids[i, 1].item())
+        if cand_id in id_to_move:
+            second_move_uci = id_to_move[cand_id]
+            second_idx = i
+            break
+    assert second_move_uci is not None
+
+    examples: list[BlunderExample] = []
+    for i, b in enumerate(boards):
+        legal = sorted(b.legal_moves, key=lambda m: m.uci())
+        best_uci = second_move_uci if i == second_idx else legal[-1].uci()
+        m2 = legal[-2].uci()
+        top_moves = [(best_uci, 120.0), (m2, 80.0)] if i % 2 == 0 else []
+        examples.append(
+            BlunderExample(
+                fen=b.fen(),
+                mimi_move_uci=legal[0].uci(),
+                best_move_uci=best_uci,
+                cp_loss=150.0,
+                eval_before_cp=120.0,
+                eval_after_cp=-30.0,
+                game_idx=0,
+                ply=4 + i,
+                phase="opening",
+                top_moves=top_moves,
+            )
+        )
+
+    metrics = evaluate_sf_distill_set(model, examples, loops=2, batch_size=2, cp_temp=80.0)
+
+    targets = torch.tensor([MOVE_TO_ID[ex.best_move_uci] for ex in examples], dtype=torch.long)
+    log_probs = F.log_softmax(logits, dim=-1)
+    probs = F.softmax(logits, dim=-1)
+    ref_top1 = 100.0 * float((logits.argmax(dim=-1) == targets).float().mean().item())
+    ref_top3 = 100.0 * float((top3_ids == targets.unsqueeze(-1)).any(dim=-1).float().mean().item())
+    ref_entropy = float((-(probs * log_probs).sum(dim=-1)).mean().item())
+
+    assert metrics["sf_val_top3"] > metrics["sf_val_top1"]
+    assert metrics["sf_val_top1"] == pytest.approx(ref_top1, rel=1e-5)
+    assert metrics["sf_val_top3"] == pytest.approx(ref_top3, rel=1e-5)
+    assert metrics["sf_val_entropy"] == pytest.approx(ref_entropy, rel=1e-5)
+
+
+def test_v36_train_best_move_ce_weight_modes() -> None:
+    base_model = _make_tiny_model(seed=2602)
+
+    examples: list[BlunderExample] = []
+    for i, (_, ucis) in enumerate(DIVERSE_OPENINGS[:4]):
+        b = chess.Board()
+        for uci in ucis:
+            b.push(chess.Move.from_uci(uci))
+        legal = sorted(b.legal_moves, key=lambda m: m.uci())
+        m1, m2 = legal[-1].uci(), legal[-2].uci()
+        examples.append(
+            BlunderExample(
+                fen=b.fen(),
+                mimi_move_uci=legal[0].uci(),
+                best_move_uci=m1,
+                cp_loss=180.0 if i % 2 == 0 else 40.0,
+                eval_before_cp=120.0,
+                eval_after_cp=-60.0,
+                game_idx=0,
+                ply=4 + i,
+                phase="opening",
+                top_moves=[(m1, 120.0), (m2, 80.0)],
+            )
+        )
+
+    prompts = torch.tensor(
+        [encode_fen_prompt(chess.Board(ex.fen)) for ex in examples],
+        dtype=torch.long,
+    )
+    targets = torch.tensor([MOVE_TO_ID[ex.best_move_uci] for ex in examples], dtype=torch.long)
+    with torch.no_grad():
+        emb_proto = base_model.board_embedding(prompts).mean(dim=0)
+
+    def _spawn_clone() -> GrowingLoopedDecoder:
+        m = _make_tiny_model(seed=2602)
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(888)
+            m.spawn_expert(
+                prototype=emb_proto,
+                threshold=-1.0,
+                rank=4,
+                name="best_ce_exp",
+                generation=1,
+                n_samples=len(examples),
+            )
+        m.freeze_all()
+        for p in m.experts[-1].parameters():
+            p.requires_grad = True
+        return m
+
+    def _hard_ce(m: GrowingLoopedDecoder) -> float:
+        with torch.no_grad():
+            logits = m(prompts, n_loops=2)[:, -1, :].float()
+            return float(F.cross_entropy(logits, targets).item())
+
+    # (a) Pure hard best-move mode with cp_loss_weighting=True and False
+    for cp_w in (True, False):
+        m = _spawn_clone()
+        ce_before = _hard_ce(m)
+        stats = train_new_experts(
+            model=m,
+            blunders=examples[:1],
+            cluster_indices=[[0]],
+            steps=15,
+            lr=2e-2,
+            kl_weight=0.0,
+            loops=2,
+            batch_size=4,
+            seed=99,
+            blunder_weight=0.0,
+            distill_examples=examples,
+            distill_weight=0.0,
+            distill_kl_weight=0.0,
+            cp_loss_weighting=cp_w,
+            best_move_ce_weight=1.0,
+        )
+        assert stats["steps"] == 15
+        assert _hard_ce(m) < ce_before
+
+    # (b) Blended mode: distill_weight=1.0 + best_move_ce_weight=1.0 + cp_loss_weighting=True
+    m_blend = _spawn_clone()
+    ce_before_blend = _hard_ce(m_blend)
+    stats_blend = train_new_experts(
+        model=m_blend,
+        blunders=examples[:1],
+        cluster_indices=[[0]],
+        steps=15,
+        lr=2e-2,
+        kl_weight=0.0,
+        loops=2,
+        batch_size=4,
+        seed=99,
+        blunder_weight=0.0,
+        distill_examples=examples,
+        distill_weight=1.0,
+        distill_kl_weight=0.0,
+        cp_loss_weighting=True,
+        best_move_ce_weight=1.0,
+    )
+    assert stats_blend["steps"] == 15
+    assert _hard_ce(m_blend) < ce_before_blend
+
+
+def test_v36_anti_entropy_gate_telemetry_and_cli(tmp_path: Path) -> None:
+    new_keys = (
+        "sf_val_top3_before",
+        "sf_val_top3_after",
+        "sf_val_entropy_before",
+        "sf_val_entropy_after",
+        "sf_val_entropy_delta",
+    )
+
+    val_boards: list[chess.Board] = []
+    for _, ucis in DIVERSE_OPENINGS[:4]:
+        b = chess.Board()
+        for uci in ucis:
+            b.push(chess.Move.from_uci(uci))
+        val_boards.append(b)
+    val_prompts = torch.tensor([encode_fen_prompt(b) for b in val_boards], dtype=torch.long)
+    val_targets = torch.tensor(
+        [MOVE_TO_ID[sorted(b.legal_moves, key=lambda m: m.uci())[0].uci()] for b in val_boards],
+        dtype=torch.long,
+    )
+
+    # (a) Early-return run_generation (blunder_cp=1e6, sf_val_examples=None) records None for all 5 keys
+    early_dir = tmp_path / "early_return"
+    early_cfg = GenerationConfig(
+        generation=1,
+        n_games=1,
+        opp_elo=1320,
+        loops=2,
+        temp=0.0,
+        blunder_cp=1e6,
+        max_plies=8,
+        seed=42,
+    )
+    rec_early = run_generation(
+        model=_make_tiny_model(seed=2603),
+        engine=MockEngine(score_cp=150.0),
+        output_dir=early_dir,
+        cfg=early_cfg,
+        val_prompts=val_prompts,
+        val_targets=val_targets,
+        sf_val_examples=None,
+    )
+    early_ledger = json.loads((early_dir / "generations.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    for k in new_keys:
+        assert rec_early[k] is None
+        assert early_ledger[k] is None
+
+    # Build held-out sf_val_examples on sparring positions initialized to pre-training model's exact top-1 move
+    probe_model = _make_tiny_model(seed=2604)
+    sf_probe = run_sparring_match(
+        model=probe_model,
+        engine=_CloneableMultiPVMockEngine(score_cp=150.0),
+        n_games=1,
+        opp_elo=1320,
+        loops=2,
+        temp=0.0,
+        blunder_cp=150.0,
+        max_plies=10,
+        seed=42,
+        multipv=3,
+    )
+    probe_positions = sf_probe.analyzed_positions[:4]
+    assert len(probe_positions) > 0
+
+    probe_prompts = torch.tensor(
+        [encode_fen_prompt(chess.Board(ex.fen)) for ex in probe_positions],
+        dtype=torch.long,
+    )
+    id_to_move = {v: k for k, v in MOVE_TO_ID.items()}
+    with torch.no_grad():
+        probe_logits = probe_model(probe_prompts, n_loops=2)[:, -1, :].float()
+        probe_top3 = torch.topk(probe_logits, k=3, dim=-1).indices
+
+    sf_val_ex: list[BlunderExample] = []
+    for i, ex in enumerate(probe_positions):
+        b = chess.Board(ex.fen)
+        legal = sorted(b.legal_moves, key=lambda m: m.uci())
+        best_uci = legal[0].uci()
+        for tid in probe_top3[i].tolist():
+            if int(tid) in id_to_move:
+                best_uci = id_to_move[int(tid)]
+                break
+        sf_val_ex.append(
+            BlunderExample(
+                fen=ex.fen,
+                mimi_move_uci=ex.mimi_move_uci,
+                best_move_uci=best_uci,
+                cp_loss=ex.cp_loss,
+                eval_before_cp=ex.eval_before_cp,
+                eval_after_cp=ex.eval_after_cp,
+                game_idx=ex.game_idx,
+                ply=ex.ply,
+                phase=ex.phase,
+                top_moves=[(best_uci, 100.0), (legal[-1].uci(), 50.0)],
+            )
+        )
+
+    base_gate_cfg = GenerationConfig(
+        generation=1,
+        n_games=1,
+        opp_elo=1320,
+        loops=2,
+        temp=0.0,
+        blunder_cp=150.0,
+        max_plies=10,
+        max_clusters=1,
+        min_cluster_size=1,
+        rank=4,
+        min_threshold=-1.0,
+        max_threshold=0.95,
+        threshold_margin=0.0,
+        train_steps=25,
+        lr=5e-2,
+        kl_weight=0.0,
+        batch_size=4,
+        forget_limit=10.0,
+        require_val_improve=False,
+        multipv=3,
+        use_fresh_distill=True,
+        fresh_distill_k=8,
+        fresh_distill_weight=1.5,
+        fresh_distill_kl_weight=0.0,
+        seed=42,
+    )
+
+    # (b) Normal run_generation with sf_val_examples records finite floats and exact entropy delta
+    model_normal = _make_tiny_model(seed=2604)
+    rec_normal = run_generation(
+        model=model_normal,
+        engine=_CloneableMultiPVMockEngine(score_cp=150.0),
+        output_dir=tmp_path / "normal_run",
+        cfg=base_gate_cfg,
+        val_prompts=val_prompts,
+        val_targets=val_targets,
+        fresh_pool=[],
+        sf_val_examples=sf_val_ex,
+    )
+    for k in new_keys:
+        assert isinstance(rec_normal[k], float)
+        assert np.isfinite(rec_normal[k])
+    assert rec_normal["sf_val_entropy_delta"] == pytest.approx(
+        rec_normal["sf_val_entropy_after"] - rec_normal["sf_val_entropy_before"],
+        abs=1e-6,
+    )
+
+    # (c) Commit Gate rollback: entropy_flattening_detected when max_sf_entropy_delta < delta
+    model_entropy_gate = _make_tiny_model(seed=2604)
+    cfg_entropy_gate = GenerationConfig(
+        **{
+            **base_gate_cfg.__dict__,
+            "max_sf_entropy_delta": rec_normal["sf_val_entropy_delta"] - 1e-3,
+            "require_sf_top1_non_regress": False,
+        }
+    )
+    rec_entropy = run_generation(
+        model=model_entropy_gate,
+        engine=_CloneableMultiPVMockEngine(score_cp=150.0),
+        output_dir=tmp_path / "entropy_gate",
+        cfg=cfg_entropy_gate,
+        val_prompts=val_prompts,
+        val_targets=val_targets,
+        fresh_pool=[],
+        sf_val_examples=sf_val_ex,
+    )
+    assert rec_entropy["committed"] is False
+    assert rec_entropy["rollback_reason"] == "entropy_flattening_detected"
+    assert len(model_entropy_gate.experts) == 0
+
+    # (d) Commit Gate rollback: sf_top1_regressed when require_sf_top1_non_regress=True
+    model_top1_gate = _make_tiny_model(seed=2604)
+    cfg_top1_gate = GenerationConfig(
+        **{
+            **base_gate_cfg.__dict__,
+            "max_sf_entropy_delta": None,
+            "require_sf_top1_non_regress": True,
+        }
+    )
+    rec_top1 = run_generation(
+        model=model_top1_gate,
+        engine=_CloneableMultiPVMockEngine(score_cp=150.0),
+        output_dir=tmp_path / "top1_gate",
+        cfg=cfg_top1_gate,
+        val_prompts=val_prompts,
+        val_targets=val_targets,
+        fresh_pool=[],
+        sf_val_examples=sf_val_ex,
+    )
+    assert rec_top1["committed"] is False
+    assert rec_top1["rollback_reason"] == "sf_top1_regressed"
+    assert len(model_top1_gate.experts) == 0
+
+    # (e) GenerationConfig defaults and build_arg_parser() defaults & overrides
+    default_cfg = GenerationConfig()
+    assert default_cfg.best_move_ce_weight == pytest.approx(0.0)
+    assert default_cfg.require_sf_top1_non_regress is False
+    assert default_cfg.max_sf_entropy_delta is None
+
+    parser = build_arg_parser()
+    base_args = ["--base-ckpt", "base.pt", "--val-shard", "val.bin", "--stockfish", "sf"]
+    defaults = parser.parse_args(base_args)
+    assert defaults.best_move_ce_weight == pytest.approx(0.0)
+    assert defaults.require_sf_top1_non_regress is False
+    assert defaults.max_sf_entropy_delta is None
+
+    overrides = parser.parse_args(
+        base_args
+        + [
+            "--best-move-ce-weight",
+            "0.75",
+            "--require-sf-top1-non-regress",
+            "--max-sf-entropy-delta",
+            "0.15",
+        ]
+    )
+    assert overrides.best_move_ce_weight == pytest.approx(0.75)
+    assert overrides.require_sf_top1_non_regress is True
+    assert overrides.max_sf_entropy_delta == pytest.approx(0.15)

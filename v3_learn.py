@@ -482,12 +482,14 @@ def evaluate_sf_distill_set(
     batch_size: int = 32,
     cp_temp: float = 80.0,
 ) -> dict[str, float]:
-    """Evaluate mean soft CE, top-1 accuracy (%), and expert activation rate on Stockfish-labeled positions."""
+    """Evaluate mean soft CE, top-1/top-3 accuracy (%), entropy, and expert activation rate on Stockfish-labeled positions."""
     n_examples = len(examples)
     if n_examples == 0:
         return {
             "sf_val_ce": 0.0,
             "sf_val_top1": 0.0,
+            "sf_val_top3": 0.0,
+            "sf_val_entropy": 0.0,
             "sf_val_activation_rate": 0.0,
         }
 
@@ -507,6 +509,8 @@ def evaluate_sf_distill_set(
 
     total_ce = 0.0
     total_correct = 0
+    total_top3 = 0
+    total_entropy = 0.0
     total_activated = 0
 
     try:
@@ -518,10 +522,16 @@ def evaluate_sf_distill_set(
             q_batch = soft_targets[start:end].to(device=device, dtype=torch.float32)
             logits, routing_info = model.forward_with_routing(batch_x, n_loops=loops)
             last_logits = logits[:, -1, :].float()
-            per_ex_ce = -(q_batch * F.log_softmax(last_logits, dim=-1)).sum(dim=-1)
+            log_probs = F.log_softmax(last_logits, dim=-1)
+            probs = F.softmax(last_logits, dim=-1)
+            per_ex_ce = -(q_batch * log_probs).sum(dim=-1)
             total_ce += float(per_ex_ce.sum().item())
+            total_entropy += float((-(probs * log_probs).sum(dim=-1)).sum().item())
             preds = last_logits.argmax(dim=-1)
             total_correct += int((preds == batch_y).sum().item())
+            k = min(3, int(last_logits.shape[-1]))
+            top3 = torch.topk(last_logits, k=k, dim=-1).indices
+            total_top3 += int((top3 == batch_y.unsqueeze(-1)).any(dim=-1).sum().item())
             total_activated += sum(1 for entries in routing_info if len(entries) > 0)
     finally:
         if was_training:
@@ -530,6 +540,8 @@ def evaluate_sf_distill_set(
     return {
         "sf_val_ce": total_ce / n_examples,
         "sf_val_top1": 100.0 * total_correct / n_examples,
+        "sf_val_top3": 100.0 * total_top3 / n_examples,
+        "sf_val_entropy": total_entropy / n_examples,
         "sf_val_activation_rate": total_activated / n_examples,
     }
 
@@ -588,6 +600,7 @@ def train_new_experts(
     cp_loss_weighting: bool = False,
     cp_loss_scale: float = 150.0,
     cp_loss_max_mult: float = 2.0,
+    best_move_ce_weight: float = 0.0,
 ) -> dict[str, Any]:
     """Train only currently trainable expert parameters with blunder CE + replay KL regularization."""
     if any(p.requires_grad for p in model.base.parameters()):
@@ -600,12 +613,17 @@ def train_new_experts(
         and len(distill_examples) > 0
         and float(distill_weight) > 0.0
     )
+    use_distill_best_ce = (
+        distill_examples is not None
+        and len(distill_examples) > 0
+        and float(best_move_ce_weight) > 0.0
+    )
     use_distill_kl = (
         distill_examples is not None
         and len(distill_examples) > 0
         and float(distill_kl_weight) > 0.0
     )
-    use_distill = use_distill_ce or use_distill_kl
+    use_distill = use_distill_ce or use_distill_best_ce or use_distill_kl
     use_motif_ce = (
         motif_prompts is not None
         and motif_targets is not None
@@ -663,6 +681,7 @@ def train_new_experts(
 
     distill_prompts: torch.Tensor | None = None
     distill_soft_targets: torch.Tensor | None = None
+    distill_best_targets: torch.Tensor | None = None
     distill_weights: torch.Tensor | None = None
     if use_distill:
         assert distill_examples is not None
@@ -676,6 +695,12 @@ def train_new_experts(
                 model.cfg.vocab_size,
                 cp_temp,
             )
+        if use_distill_best_ce:
+            distill_best_targets = torch.tensor(
+                [MOVE_TO_ID[ex.best_move_uci] for ex in distill_examples],
+                dtype=torch.long,
+            )
+        if use_distill_ce or use_distill_best_ce:
             scale = max(1e-6, float(cp_loss_scale))
             max_mult = max(0.0, float(cp_loss_max_mult))
             distill_weights = torch.tensor(
@@ -795,6 +820,17 @@ def train_new_experts(
                     distill_ce = per_ex_ce.mean()
                 d_term = float(distill_weight) * distill_ce
                 loss = d_term if loss is None else (loss + d_term)
+            if use_distill_best_ce and distill_best_targets is not None:
+                db_y = distill_best_targets[d_idx].to(device=device, dtype=torch.long)
+                if cp_loss_weighting and distill_weights is not None:
+                    w_d = distill_weights[d_idx].to(device=device, dtype=torch.float32)
+                    hard_ce = (
+                        F.cross_entropy(student_d, db_y, reduction="none") * w_d
+                    ).sum() / w_d.sum().clamp_min(1e-8)
+                else:
+                    hard_ce = F.cross_entropy(student_d, db_y)
+                db_term = float(best_move_ce_weight) * hard_ce
+                loss = db_term if loss is None else (loss + db_term)
             if use_distill_kl and distill_ref_logits is not None:
                 ref_d = distill_ref_logits[d_idx].to(device=device, dtype=torch.float32)
                 distill_kl = F.kl_div(
@@ -915,6 +951,9 @@ class GenerationConfig:
     fresh_distill_kl_weight: float = 1.0
     cp_loss_weighting: bool = True
     max_fresh_pool: int = 4096
+    best_move_ce_weight: float = 0.0
+    require_sf_top1_non_regress: bool = False
+    max_sf_entropy_delta: float | None = None
 
 
 @torch.no_grad()
@@ -1100,6 +1139,11 @@ def run_generation(
             "sf_val_ce_delta": 0.0 if sf_val_before is not None else None,
             "sf_val_top1_before": sf_val_before["sf_val_top1"] if sf_val_before is not None else None,
             "sf_val_top1_after": sf_val_before["sf_val_top1"] if sf_val_before is not None else None,
+            "sf_val_top3_before": sf_val_before["sf_val_top3"] if sf_val_before is not None else None,
+            "sf_val_top3_after": sf_val_before["sf_val_top3"] if sf_val_before is not None else None,
+            "sf_val_entropy_before": sf_val_before["sf_val_entropy"] if sf_val_before is not None else None,
+            "sf_val_entropy_after": sf_val_before["sf_val_entropy"] if sf_val_before is not None else None,
+            "sf_val_entropy_delta": 0.0 if sf_val_before is not None else None,
             "sf_motif_val_ce_before": None,
             "sf_motif_val_ce_after": None,
             "sf_motif_val_ce_delta": None,
@@ -1175,6 +1219,11 @@ def run_generation(
                 "sf_val_ce_delta": 0.0 if sf_val_before is not None else None,
                 "sf_val_top1_before": sf_val_before["sf_val_top1"] if sf_val_before is not None else None,
                 "sf_val_top1_after": sf_val_before["sf_val_top1"] if sf_val_before is not None else None,
+                "sf_val_top3_before": sf_val_before["sf_val_top3"] if sf_val_before is not None else None,
+                "sf_val_top3_after": sf_val_before["sf_val_top3"] if sf_val_before is not None else None,
+                "sf_val_entropy_before": sf_val_before["sf_val_entropy"] if sf_val_before is not None else None,
+                "sf_val_entropy_after": sf_val_before["sf_val_entropy"] if sf_val_before is not None else None,
+                "sf_val_entropy_delta": 0.0 if sf_val_before is not None else None,
                 "sf_motif_val_ce_before": None,
                 "sf_motif_val_ce_after": None,
                 "sf_motif_val_ce_delta": None,
@@ -1280,6 +1329,11 @@ def run_generation(
             "sf_val_ce_delta": 0.0 if sf_val_before is not None else None,
             "sf_val_top1_before": sf_val_before["sf_val_top1"] if sf_val_before is not None else None,
             "sf_val_top1_after": sf_val_before["sf_val_top1"] if sf_val_before is not None else None,
+            "sf_val_top3_before": sf_val_before["sf_val_top3"] if sf_val_before is not None else None,
+            "sf_val_top3_after": sf_val_before["sf_val_top3"] if sf_val_before is not None else None,
+            "sf_val_entropy_before": sf_val_before["sf_val_entropy"] if sf_val_before is not None else None,
+            "sf_val_entropy_after": sf_val_before["sf_val_entropy"] if sf_val_before is not None else None,
+            "sf_val_entropy_delta": 0.0 if sf_val_before is not None else None,
             "sf_motif_val_ce_before": None,
             "sf_motif_val_ce_after": None,
             "sf_motif_val_ce_delta": None,
@@ -1466,6 +1520,7 @@ def run_generation(
         distill_kl_weight=cfg.fresh_distill_kl_weight if (cfg.use_fresh_distill and distill_examples) else 0.0,
         distill_ref_logits=distill_ref_logits if (cfg.use_fresh_distill and distill_examples) else None,
         cp_loss_weighting=cfg.cp_loss_weighting,
+        best_move_ce_weight=cfg.best_move_ce_weight if (cfg.use_fresh_distill and distill_examples) else 0.0,
     )
     skipped_train_steps = int(train_stats["skipped_steps"])
 
@@ -1505,6 +1560,7 @@ def run_generation(
 
     sf_val_after: dict[str, float] | None = None
     sf_val_ce_delta: float | None = None
+    sf_val_entropy_delta: float | None = None
     if has_sf_val and sf_val_before is not None:
         assert sf_val_examples is not None
         sf_val_after = evaluate_sf_distill_set(
@@ -1515,6 +1571,9 @@ def run_generation(
             cp_temp=cfg.cp_temp,
         )
         sf_val_ce_delta = float(sf_val_after["sf_val_ce"] - sf_val_before["sf_val_ce"])
+        sf_val_entropy_delta = float(
+            sf_val_after["sf_val_entropy"] - sf_val_before["sf_val_entropy"]
+        )
 
     sf_motif_val_ce_after: float | None = None
     sf_motif_val_ce_delta: float | None = None
@@ -1553,9 +1612,36 @@ def run_generation(
         if not cfg.require_val_improve
         else (val_nll_delta < 0.0 or motif_val_improved or sf_val_improved)
     )
+    sf_top1_ok = (
+        True
+        if (
+            not cfg.require_sf_top1_non_regress
+            or not has_sf_val
+            or sf_val_before is None
+            or sf_val_after is None
+        )
+        else (
+            sf_val_after["sf_val_top1"] >= sf_val_before["sf_val_top1"] - 1e-9
+            and sf_val_after["sf_val_top3"] >= sf_val_before["sf_val_top3"] - 1e-9
+        )
+    )
+    sf_entropy_ok = (
+        True
+        if (
+            cfg.max_sf_entropy_delta is None
+            or not has_sf_val
+            or sf_val_entropy_delta is None
+        )
+        else (sf_val_entropy_delta <= float(cfg.max_sf_entropy_delta))
+    )
 
     committed = bool(
-        acc_improved and within_forget and within_cumulative_forget and val_improved_ok
+        acc_improved
+        and within_forget
+        and within_cumulative_forget
+        and val_improved_ok
+        and sf_top1_ok
+        and sf_entropy_ok
     )
     rollback_reason: str | None = None
     checkpoint_path: str | None = None
@@ -1585,6 +1671,10 @@ def run_generation(
             rollback_reason = "cumulative_forgetting_limit_exceeded"
         elif not val_improved_ok:
             rollback_reason = "no_val_improvement"
+        elif not sf_top1_ok:
+            rollback_reason = "sf_top1_regressed"
+        elif not sf_entropy_ok:
+            rollback_reason = "entropy_flattening_detected"
         else:
             rollback_reason = "no_blunder_fix_improvement"
 
@@ -1628,6 +1718,11 @@ def run_generation(
         "sf_val_ce_delta": sf_val_ce_delta,
         "sf_val_top1_before": sf_val_before["sf_val_top1"] if sf_val_before is not None else None,
         "sf_val_top1_after": sf_val_after["sf_val_top1"] if sf_val_after is not None else None,
+        "sf_val_top3_before": sf_val_before["sf_val_top3"] if sf_val_before is not None else None,
+        "sf_val_top3_after": sf_val_after["sf_val_top3"] if sf_val_after is not None else None,
+        "sf_val_entropy_before": sf_val_before["sf_val_entropy"] if sf_val_before is not None else None,
+        "sf_val_entropy_after": sf_val_after["sf_val_entropy"] if sf_val_after is not None else None,
+        "sf_val_entropy_delta": sf_val_entropy_delta,
         "sf_motif_val_ce_before": sf_motif_val_ce_before,
         "sf_motif_val_ce_after": sf_motif_val_ce_after,
         "sf_motif_val_ce_delta": sf_motif_val_ce_delta,
@@ -2041,6 +2136,23 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=0,
         help="Number of disjoint held-out sparring games mined once before Gen 1 for SF validation (default: 0).",
     )
+    parser.add_argument(
+        "--best-move-ce-weight",
+        type=float,
+        default=0.0,
+        help="Loss weight on hard best-move CE over fresh Stockfish distillation examples (default: 0.0).",
+    )
+    parser.add_argument(
+        "--require-sf-top1-non-regress",
+        action="store_true",
+        help="Require held-out SF validation top-1 and top-3 accuracy not to regress to commit.",
+    )
+    parser.add_argument(
+        "--max-sf-entropy-delta",
+        type=float,
+        default=None,
+        help="Maximum allowed held-out SF validation entropy increase to commit (default: None).",
+    )
     return parser
 
 
@@ -2094,6 +2206,9 @@ def main(argv: list[str] | None = None) -> int:
         fresh_distill_kl_weight=args.fresh_distill_kl_weight,
         cp_loss_weighting=args.cp_loss_weighting,
         max_fresh_pool=args.max_fresh_pool,
+        best_move_ce_weight=args.best_move_ce_weight,
+        require_sf_top1_non_regress=args.require_sf_top1_non_regress,
+        max_sf_entropy_delta=args.max_sf_entropy_delta,
     )
 
     with StockfishEngine(args.stockfish, threads=args.threads, hash_mb=args.hash_mb) as engine:
