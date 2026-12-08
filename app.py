@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import os
 import random
+import threading
 import time
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
 import chess
 import torch
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -665,6 +669,9 @@ def _neural_alphabeta(
     root_candidates: list[tuple[chess.Move, float]],
     max_nodes: int = 4000,
     max_time_s: float = 20.0,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
+    root_active_experts: list[dict[str, Any]] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> tuple[chess.Move, list[str], int, float, dict[str, Any]]:
     """Iterative-deepening neural-guided negamax alpha-beta with quiescence & FEN policy cache."""
     nodes = [1]  # Count root node
@@ -676,6 +683,18 @@ def _neural_alphabeta(
     policy_cache: dict[tuple[Any, ...], list[tuple[str, float]]] = {}
     t_start = time.perf_counter()
     cur_depth_ref = [1]
+    search_expert_stats: dict[tuple[str, int], dict[str, Any]] = {}
+    eval_by_uci: dict[str, str] = {}
+    last_emit_t = [0.0]
+
+    def _sorted_search_experts() -> list[dict[str, Any]]:
+        return [
+            dict(item)
+            for item in sorted(
+                search_expert_stats.values(),
+                key=lambda item: (-int(item["hits"]), -float(item["max_gate"]), str(item["name"])),
+            )
+        ]
 
     class _BudgetExceeded(Exception):
         pass
@@ -689,6 +708,8 @@ def _neural_alphabeta(
         ply: int,
         capture_depth: int,
     ) -> tuple[float, list[str], list[str], list[dict[str, Any]]]:
+        if cancel_event is not None and cancel_event.is_set():
+            raise _BudgetExceeded()
         if nodes[0] >= max_nodes:
             raise _BudgetExceeded()
         if cur_depth_ref[0] >= 2 and (time.perf_counter() - t_start) >= max_time_s:
@@ -715,7 +736,30 @@ def _neural_alphabeta(
         )
         cached = policy_cache.get(cache_key)
         if cached is None:
-            legal_ids, legal_logits = _policy_logits(b, hist, mimi_color, loops)
+            if on_progress is not None:
+                legal_ids, legal_logits, node_experts = _policy_logits_with_routing(
+                    b, hist, mimi_color, loops
+                )
+                for entry in node_experts:
+                    name = str(entry["name"])
+                    gen = int(entry.get("generation", 0))
+                    gate = round(float(entry["gate"]), 4)
+                    key = (name, gen)
+                    existing = search_expert_stats.get(key)
+                    if existing is None:
+                        search_expert_stats[key] = {
+                            "expert_id": entry.get("expert_id"),
+                            "name": name,
+                            "generation": gen,
+                            "hits": 1,
+                            "max_gate": gate,
+                        }
+                    else:
+                        existing["hits"] += 1
+                        if gate > existing["max_gate"]:
+                            existing["max_gate"] = gate
+            else:
+                legal_ids, legal_logits = _policy_logits(b, hist, mimi_color, loops)
             nn_evals[0] += 1
             if not legal_ids:
                 return _quiesce(b, alpha, beta, ply, 0), [], [], []
@@ -770,6 +814,69 @@ def _neural_alphabeta(
         return best_score, best_pv, best_pv_uci, child_nodes
 
     ordered_roots = _augment_root_candidates(work_board, list(root_candidates), max_tactical_extras=3)
+    root_san_by_uci = {mv.uci(): work_board.san(mv) for mv, _ in ordered_roots}
+
+    def _build_candidates_snapshot(
+        current_uci: str | None,
+        cur_best_uci: str | None,
+        evaluated_ucis: set[str],
+    ) -> list[dict[str, Any]]:
+        snap: list[dict[str, Any]] = []
+        for r_mv, r_prob in ordered_roots[:6]:
+            r_uci = r_mv.uci()
+            if r_uci == current_uci:
+                c_status = "evaluating"
+            elif r_uci == cur_best_uci and (r_uci in evaluated_ucis or r_uci in eval_by_uci):
+                c_status = "best"
+            elif r_uci in evaluated_ucis:
+                c_status = "done"
+            else:
+                c_status = "pending"
+            snap.append(
+                {
+                    "uci": r_uci,
+                    "san": root_san_by_uci[r_uci],
+                    "prob": round(float(r_prob), 4),
+                    "ev": eval_by_uci.get(r_uci),
+                    "status": c_status,
+                }
+            )
+        return snap
+
+    def _emit_progress(
+        cur_d: int,
+        current_uci: str | None,
+        current_san: str | None,
+        cur_best_mv: chess.Move,
+        cur_best_sc: float,
+        cur_pv: list[str],
+        cur_pv_uci: list[str],
+        evaluated_ucis: set[str],
+    ) -> None:
+        if on_progress is None:
+            return
+        now = time.perf_counter()
+        last_emit_t[0] = now
+        cur_best_uci = cur_best_mv.uci()
+        on_progress(
+            {
+                "depth": cur_d,
+                "max_depth": depth,
+                "current_uci": current_uci,
+                "current_san": current_san,
+                "best_uci": cur_best_uci,
+                "best_san": root_san_by_uci[cur_best_uci],
+                "eval_cp": round(float(cur_best_sc), 1) if cur_best_sc > -1e8 else None,
+                "pv": list(cur_pv),
+                "pv_uci": list(cur_pv_uci),
+                "nodes": nodes[0],
+                "ms": round((now - t_start) * 1000.0, 2),
+                "candidates": _build_candidates_snapshot(current_uci, cur_best_uci, evaluated_ucis),
+                "active_experts": list(root_active_experts) if root_active_experts else [],
+                "search_experts": _sorted_search_experts(),
+            }
+        )
+
     best_move = ordered_roots[0][0]
     best_score = -1e9
     best_pv: list[str] = [work_board.san(best_move)]
@@ -785,12 +892,40 @@ def _neural_alphabeta(
         iter_best_pv: list[str] = [work_board.san(iter_best_move)]
         iter_best_pv_uci: list[str] = [iter_best_move.uci()]
         iter_children: list[dict[str, Any]] = []
+        evaluated_ucis: set[str] = set()
         capture_depth = min(cur_depth, tree_max_depth)
         beta = 1e9
         try:
-            for mv, prob in ordered_roots:
+            for cand_idx, (mv, prob) in enumerate(ordered_roots):
+                if cancel_event is not None and cancel_event.is_set():
+                    raise _BudgetExceeded()
                 san = work_board.san(mv)
                 uci = mv.uci()
+                if on_progress is not None and (
+                    cand_idx == 0 or (time.perf_counter() - last_emit_t[0]) >= 0.04
+                ):
+                    if iter_best_score > -1e8:
+                        _emit_progress(
+                            cur_depth,
+                            uci,
+                            san,
+                            iter_best_move,
+                            iter_best_score,
+                            iter_best_pv,
+                            iter_best_pv_uci,
+                            evaluated_ucis,
+                        )
+                    else:
+                        _emit_progress(
+                            cur_depth,
+                            uci,
+                            san,
+                            best_move,
+                            best_score,
+                            best_pv,
+                            best_pv_uci,
+                            evaluated_ucis,
+                        )
                 prior_bonus = _ROOT_PRIOR_TIEBREAK_CP * float(prob)
                 if iter_best_rank <= -1e8:
                     move_alpha = -1e9
@@ -809,6 +944,8 @@ def _neural_alphabeta(
                     work_board.pop()
                 score = -score
                 rank_score = score + (prior_bonus if abs(score) < 9000.0 else 0.0)
+                eval_by_uci[uci] = _format_ev(score)
+                evaluated_ucis.add(uci)
                 iter_children.append(
                     {
                         "san": san,
@@ -820,12 +957,26 @@ def _neural_alphabeta(
                         "children": grand_nodes if capture_depth > 1 else [],
                     }
                 )
-                if rank_score > iter_best_rank:
+                improved = rank_score > iter_best_rank
+                if improved:
                     iter_best_rank = rank_score
                     iter_best_score = score
                     iter_best_move = mv
                     iter_best_pv = [san, *child_pv]
                     iter_best_pv_uci = [uci, *child_pv_uci]
+                if on_progress is not None and (
+                    improved or (time.perf_counter() - last_emit_t[0]) >= 0.04
+                ):
+                    _emit_progress(
+                        cur_depth,
+                        None,
+                        None,
+                        iter_best_move,
+                        iter_best_score,
+                        iter_best_pv,
+                        iter_best_pv_uci,
+                        evaluated_ucis,
+                    )
         except _BudgetExceeded:
             if cur_depth == 1 and iter_best_score > -1e8:
                 best_move, best_pv, best_pv_uci, best_score = (
@@ -848,6 +999,17 @@ def _neural_alphabeta(
         completed_depth = cur_depth
         # Move PV best move to front for stronger alpha-beta pruning on next iteration
         ordered_roots = sorted(ordered_roots, key=lambda item: item[0] != best_move)
+        if on_progress is not None:
+            _emit_progress(
+                cur_depth,
+                None,
+                None,
+                best_move,
+                best_score,
+                best_pv,
+                best_pv_uci,
+                evaluated_ucis,
+            )
         if (
             abs(best_score) >= 9000.0
             or nodes[0] >= max_nodes
@@ -1155,3 +1317,286 @@ def make_move(req: MoveRequest):
         "san_history": san_history,
         "active_experts": active_experts,
     }
+
+
+def _format_sse_event(event_name: str, payload: dict[str, Any]) -> str:
+    return f"event: {event_name}\ndata: {json.dumps(payload, separators=(',', ':'))}\n\n"
+
+
+@app.post("/api/move/stream")
+async def make_move_stream(req: MoveRequest, request: Request):
+    board, san_history = _replay_board(req.moves)
+    status, winner = _game_status(board)
+    sse_headers = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+
+    if status != "ongoing":
+        terminal_payload = {
+            "uci": None,
+            "san": None,
+            "fen": board.fen(),
+            "status": status,
+            "winner": winner,
+            "in_check": board.is_check(),
+            "turn": "white" if board.turn == chess.WHITE else "black",
+            "ms": 0.0,
+            "loops": req.loops,
+            "depth": req.depth,
+            "nodes": 0,
+            "pv": [],
+            "eval_cp": None,
+            "mode": "model" if state.model is not None else "demo",
+            "top_k": [],
+            "tree": None,
+            "legal_moves": [],
+            "san_history": san_history,
+            "active_experts": [],
+            "search_experts": [],
+        }
+
+        async def _terminal_gen():
+            yield _format_sse_event("done", terminal_payload)
+
+        return StreamingResponse(
+            _terminal_gen(),
+            media_type="text/event-stream",
+            headers=sse_headers,
+        )
+
+    legal_ids = legal_move_ids(board)
+    if not legal_ids:
+        raise HTTPException(status_code=400, detail="No legal moves available")
+
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
+    cancel_event = threading.Event()
+
+    def _enqueue(item: tuple[str, dict[str, Any]] | None) -> None:
+        if loop.is_closed():
+            return
+        try:
+            loop.call_soon_threadsafe(queue.put_nowait, item)
+        except RuntimeError:
+            pass
+
+    def _worker() -> None:
+        try:
+            t0 = time.perf_counter()
+            nodes_searched = 1
+            pv_san: list[str] = []
+            eval_cp: float | None = None
+            search_tree: dict[str, Any] | None = None
+            active_experts: list[dict[str, Any]] = []
+            latest_search_experts: list[dict[str, Any]] = []
+
+            if state.model is not None:
+                mode = "model"
+                w_legal_ids, legal_logits, active_experts = _policy_logits_with_routing(
+                    board, req.moves, req.mimi_color, req.loops
+                )
+
+                if req.temp <= 1e-5:
+                    probs = torch.softmax(legal_logits, dim=-1)
+                else:
+                    probs = torch.softmax(legal_logits / req.temp, dim=-1)
+
+                k = min(3, len(w_legal_ids))
+                top_vals, top_pos = torch.topk(probs, k=k)
+                top_k = []
+                for p_val, pos_idx in zip(top_vals.tolist(), top_pos.tolist()):
+                    u = ID_TO_MOVE[w_legal_ids[pos_idx]]
+                    mv_obj = chess.Move.from_uci(u)
+                    top_k.append({"uci": u, "san": board.san(mv_obj), "prob": round(float(p_val), 4)})
+
+                if req.depth > 0:
+                    raw_probs = torch.softmax(legal_logits, dim=-1).tolist()
+                    root_cands = _select_candidates(
+                        board,
+                        w_legal_ids,
+                        raw_probs,
+                        neural_k=max(req.beam, 5),
+                        max_tactical_extras=3,
+                    )
+                    ordered_roots = _augment_root_candidates(
+                        board, list(root_cands), max_tactical_extras=3
+                    )
+                    start_candidates = [
+                        {
+                            "uci": mv.uci(),
+                            "san": board.san(mv),
+                            "prob": round(float(p), 4),
+                            "ev": None,
+                            "status": "pending",
+                        }
+                        for mv, p in ordered_roots[:6]
+                    ]
+                    _enqueue(
+                        (
+                            "start",
+                            {
+                                "mode": mode,
+                                "depth": req.depth,
+                                "loops": req.loops,
+                                "active_experts": active_experts,
+                                "top_k": top_k,
+                                "candidates": start_candidates,
+                            },
+                        )
+                    )
+
+                    def _on_progress(ev: dict[str, Any]) -> None:
+                        nonlocal latest_search_experts
+                        latest_search_experts = list(ev.get("search_experts", []))
+                        _enqueue(("progress", ev))
+
+                    best_mv, pv_san, nodes_searched, score_cp, search_tree = _neural_alphabeta(
+                        board=board,
+                        move_history=req.moves,
+                        mimi_color=req.mimi_color,
+                        loops=req.loops,
+                        depth=req.depth,
+                        beam=req.beam,
+                        root_candidates=root_cands,
+                        on_progress=_on_progress,
+                        root_active_experts=active_experts,
+                        cancel_event=cancel_event,
+                    )
+                    chosen_uci = best_mv.uci()
+                    eval_cp = round(float(score_cp), 1) if score_cp > -1e8 else None
+                else:
+                    start_candidates = [
+                        {
+                            "uci": item["uci"],
+                            "san": item["san"],
+                            "prob": item["prob"],
+                            "ev": None,
+                            "status": "pending",
+                        }
+                        for item in top_k[:6]
+                    ]
+                    _enqueue(
+                        (
+                            "start",
+                            {
+                                "mode": mode,
+                                "depth": req.depth,
+                                "loops": req.loops,
+                                "active_experts": active_experts,
+                                "top_k": top_k,
+                                "candidates": start_candidates,
+                            },
+                        )
+                    )
+                    if req.temp <= 1e-5:
+                        chosen_idx = int(torch.argmax(legal_logits).item())
+                    else:
+                        chosen_idx = int(torch.multinomial(probs, num_samples=1).item())
+                    chosen_token_id = w_legal_ids[chosen_idx]
+                    chosen_uci = ID_TO_MOVE[chosen_token_id]
+                    chosen_prob = float(probs[chosen_idx].item())
+                    search_tree = _build_shallow_tree(board, top_k, chosen_uci, chosen_prob)
+            else:
+                mode = "demo"
+                legal_moves = list(board.legal_moves)
+                chosen_mv = random.choice(legal_moves)
+                chosen_uci = chosen_mv.uci()
+                others = [m for m in legal_moves if m != chosen_mv]
+                random.shuffle(others)
+                sample_moves = [chosen_mv, *others]
+                k = min(3, len(sample_moves))
+                uniform_p = round(1.0 / len(legal_moves), 4)
+                top_k = [
+                    {"uci": m.uci(), "san": board.san(m), "prob": uniform_p}
+                    for m in sample_moves[:k]
+                ]
+                start_candidates = [
+                    {
+                        "uci": item["uci"],
+                        "san": item["san"],
+                        "prob": item["prob"],
+                        "ev": None,
+                        "status": "pending",
+                    }
+                    for item in top_k[:6]
+                ]
+                _enqueue(
+                    (
+                        "start",
+                        {
+                            "mode": mode,
+                            "depth": req.depth,
+                            "loops": req.loops,
+                            "active_experts": active_experts,
+                            "top_k": top_k,
+                            "candidates": start_candidates,
+                        },
+                    )
+                )
+                search_tree = _build_shallow_tree(board, top_k, chosen_uci, uniform_p)
+
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            chosen_move = chess.Move.from_uci(chosen_uci)
+            chosen_san = board.san(chosen_move)
+            if not pv_san:
+                pv_san = [chosen_san]
+            board.push(chosen_move)
+            san_history.append(chosen_san)
+            final_status, final_winner = _game_status(board)
+
+            done_payload = {
+                "uci": chosen_uci,
+                "san": chosen_san,
+                "fen": board.fen(),
+                "status": final_status,
+                "winner": final_winner,
+                "in_check": board.is_check(),
+                "turn": "white" if board.turn == chess.WHITE else "black",
+                "ms": round(elapsed_ms, 2),
+                "loops": req.loops,
+                "depth": req.depth,
+                "nodes": nodes_searched,
+                "pv": pv_san,
+                "eval_cp": eval_cp,
+                "mode": mode,
+                "top_k": top_k,
+                "tree": search_tree,
+                "legal_moves": _serialize_legal_moves(board),
+                "san_history": san_history,
+                "active_experts": active_experts,
+                "search_experts": latest_search_experts,
+            }
+            if cancel_event.is_set():
+                return
+            _enqueue(("done", done_payload))
+        except Exception as exc:
+            _enqueue(("error", {"detail": str(exc)}))
+        finally:
+            _enqueue(None)
+
+    worker = threading.Thread(target=_worker, daemon=True)
+    worker.start()
+
+    async def _event_stream():
+        try:
+            while True:
+                try:
+                    item = await asyncio.wait_for(queue.get(), timeout=0.25)
+                except asyncio.TimeoutError:
+                    if await request.is_disconnected():
+                        cancel_event.set()
+                        break
+                    continue
+                if item is None:
+                    break
+                event_name, payload = item
+                yield _format_sse_event(event_name, payload)
+                if await request.is_disconnected():
+                    cancel_event.set()
+                    break
+        finally:
+            cancel_event.set()
+
+    return StreamingResponse(
+        _event_stream(),
+        media_type="text/event-stream",
+        headers=sse_headers,
+    )
