@@ -6,7 +6,7 @@ import argparse
 from dataclasses import asdict, dataclass, replace
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Sequence
 
 import chess
 import numpy as np
@@ -25,7 +25,7 @@ from chess_vocab import (
     legal_move_ids,
 )
 from expert_bank import GrowingLoopedDecoder, load_v3_checkpoint, save_v3_checkpoint
-from v3_sparring import BlunderExample, EngineAdapter, StockfishEngine, run_sparring_match
+from v3_sparring import BlunderExample, DIVERSE_OPENINGS, EngineAdapter, StockfishEngine, run_sparring_match
 
 
 NUM_MOVES = len(UCI_MOVES)
@@ -453,6 +453,114 @@ def _dedup_top_moves(top_moves: list[tuple[str, float]]) -> dict[int, float]:
     return best_by_id
 
 
+def _build_soft_target_matrix(
+    examples: Sequence[BlunderExample],
+    vocab_size: int,
+    cp_temp: float,
+) -> torch.Tensor:
+    """Build float32 soft target probability matrix (N, vocab_size) from Stockfish MultiPV top_moves."""
+    temp = max(1e-3, float(cp_temp))
+    soft_targets = torch.zeros((len(examples), int(vocab_size)), dtype=torch.float32)
+    for row_i, ex in enumerate(examples):
+        dedup = _dedup_top_moves(ex.top_moves)
+        if len(dedup) >= 2:
+            mids = list(dedup.keys())
+            cps = torch.tensor([dedup[m] for m in mids], dtype=torch.float32)
+            probs = F.softmax((cps - cps.max()) / temp, dim=0)
+            soft_targets[row_i, mids] = probs
+        else:
+            soft_targets[row_i, MOVE_TO_ID[ex.best_move_uci]] = 1.0
+    return soft_targets
+
+
+@torch.no_grad()
+def evaluate_sf_distill_set(
+    model: GrowingLoopedDecoder,
+    examples: Sequence[BlunderExample],
+    *,
+    loops: int = 4,
+    batch_size: int = 32,
+    cp_temp: float = 80.0,
+) -> dict[str, float]:
+    """Evaluate mean soft CE, top-1 accuracy (%), and expert activation rate on Stockfish-labeled positions."""
+    n_examples = len(examples)
+    if n_examples == 0:
+        return {
+            "sf_val_ce": 0.0,
+            "sf_val_top1": 0.0,
+            "sf_val_activation_rate": 0.0,
+        }
+
+    prompts = torch.tensor(
+        [encode_fen_prompt(chess.Board(ex.fen)) for ex in examples],
+        dtype=torch.long,
+    )
+    targets = torch.tensor(
+        [MOVE_TO_ID[ex.best_move_uci] for ex in examples],
+        dtype=torch.long,
+    )
+    soft_targets = _build_soft_target_matrix(examples, model.cfg.vocab_size, cp_temp)
+
+    was_training = model.training
+    model.eval()
+    device = _model_device(model)
+
+    total_ce = 0.0
+    total_correct = 0
+    total_activated = 0
+
+    try:
+        bs = max(1, int(batch_size))
+        for start in range(0, n_examples, bs):
+            end = min(n_examples, start + bs)
+            batch_x = prompts[start:end].to(device=device, dtype=torch.long)
+            batch_y = targets[start:end].to(device=device, dtype=torch.long)
+            q_batch = soft_targets[start:end].to(device=device, dtype=torch.float32)
+            logits, routing_info = model.forward_with_routing(batch_x, n_loops=loops)
+            last_logits = logits[:, -1, :].float()
+            per_ex_ce = -(q_batch * F.log_softmax(last_logits, dim=-1)).sum(dim=-1)
+            total_ce += float(per_ex_ce.sum().item())
+            preds = last_logits.argmax(dim=-1)
+            total_correct += int((preds == batch_y).sum().item())
+            total_activated += sum(1 for entries in routing_info if len(entries) > 0)
+    finally:
+        if was_training:
+            model.train()
+
+    return {
+        "sf_val_ce": total_ce / n_examples,
+        "sf_val_top1": 100.0 * total_correct / n_examples,
+        "sf_val_activation_rate": total_activated / n_examples,
+    }
+
+
+def _retrieve_fresh_cone_examples(
+    pool: Sequence[BlunderExample],
+    pool_embs: torch.Tensor,
+    prototype: torch.Tensor,
+    threshold: float,
+    max_k: int,
+    sim_slack: float = 0.05,
+) -> list[BlunderExample]:
+    """Deterministically retrieve up to max_k cone-matched examples from a fresh analyzed pool."""
+    if len(pool) == 0 or int(max_k) <= 0:
+        return []
+    if pool_embs.shape[0] != len(pool):
+        raise ValueError(
+            f"pool_embs rows ({pool_embs.shape[0]}) != pool len ({len(pool)})"
+        )
+    embs_norm = F.normalize(pool_embs.detach().float().cpu(), dim=-1, eps=1e-8)
+    proto = F.normalize(prototype.detach().float().cpu().reshape(-1), dim=0, eps=1e-8)
+    sims = embs_norm @ proto
+    cutoff = float(threshold) - float(sim_slack)
+    idx = torch.nonzero(sims >= cutoff, as_tuple=False).flatten()
+    if idx.numel() == 0:
+        return []
+    order = torch.argsort(sims[idx], descending=True, stable=True)
+    chosen = idx[order[: int(max_k)]].tolist()
+    return [pool[int(i)] for i in chosen]
+
+
 def train_new_experts(
     model: GrowingLoopedDecoder,
     blunders: list[BlunderExample],
@@ -473,6 +581,13 @@ def train_new_experts(
     blunder_weight: float = 1.0,
     motif_kl_weight: float = 0.0,
     motif_ref_logits: torch.Tensor | None = None,
+    distill_examples: Sequence[BlunderExample] | None = None,
+    distill_weight: float = 0.0,
+    distill_kl_weight: float = 0.0,
+    distill_ref_logits: torch.Tensor | None = None,
+    cp_loss_weighting: bool = False,
+    cp_loss_scale: float = 150.0,
+    cp_loss_max_mult: float = 2.0,
 ) -> dict[str, Any]:
     """Train only currently trainable expert parameters with blunder CE + replay KL regularization."""
     if any(p.requires_grad for p in model.base.parameters()):
@@ -480,7 +595,30 @@ def train_new_experts(
 
     trainable_params = model.trainable_parameters()
     n_trainable = sum(p.numel() for p in trainable_params)
-    if n_trainable == 0 or len(blunders) == 0 or int(steps) <= 0:
+    use_distill_ce = (
+        distill_examples is not None
+        and len(distill_examples) > 0
+        and float(distill_weight) > 0.0
+    )
+    use_distill_kl = (
+        distill_examples is not None
+        and len(distill_examples) > 0
+        and float(distill_kl_weight) > 0.0
+    )
+    use_distill = use_distill_ce or use_distill_kl
+    use_motif_ce = (
+        motif_prompts is not None
+        and motif_targets is not None
+        and motif_prompts.shape[0] > 0
+        and float(motif_weight) > 0.0
+    )
+    use_motif_kl = (
+        motif_prompts is not None
+        and motif_prompts.shape[0] > 0
+        and float(motif_kl_weight) > 0.0
+    )
+    use_blunder = len(blunders) > 0 and float(blunder_weight) > 0.0
+    if n_trainable == 0 or (not use_blunder and not use_distill and not use_motif_ce and not use_motif_kl) or int(steps) <= 0:
         return {
             "steps": 0,
             "skipped_steps": 0,
@@ -489,43 +627,78 @@ def train_new_experts(
             "trainable_params": n_trainable,
         }
 
-    selected_indices: list[int] = []
-    if cluster_indices:
-        seen: set[int] = set()
-        for group in cluster_indices:
-            for idx in group:
-                if 0 <= idx < len(blunders) and idx not in seen:
-                    seen.add(idx)
-                    selected_indices.append(idx)
-    if not selected_indices:
-        selected_indices = list(range(len(blunders)))
-
-    blunder_prompts = torch.tensor(
-        [encode_fen_prompt(chess.Board(blunders[i].fen)) for i in selected_indices],
-        dtype=torch.long,
-    )
-    blunder_targets = torch.tensor(
-        [MOVE_TO_ID[blunders[i].best_move_uci] for i in selected_indices],
-        dtype=torch.long,
-    )
-
-    deduped_top_moves = [_dedup_top_moves(blunders[i].top_moves) for i in selected_indices]
-    use_soft_targets = any(len(d) >= 2 for d in deduped_top_moves)
+    blunder_prompts: torch.Tensor | None = None
+    blunder_targets: torch.Tensor | None = None
+    use_soft_targets = False
     blunder_soft_targets: torch.Tensor | None = None
-    if use_soft_targets:
-        temp = max(1e-3, float(cp_temp))
-        blunder_soft_targets = torch.zeros(
-            (len(selected_indices), model.cfg.vocab_size),
-            dtype=torch.float32,
+    if use_blunder:
+        selected_indices: list[int] = []
+        if cluster_indices:
+            seen: set[int] = set()
+            for group in cluster_indices:
+                for idx in group:
+                    if 0 <= idx < len(blunders) and idx not in seen:
+                        seen.add(idx)
+                        selected_indices.append(idx)
+        if not selected_indices:
+            selected_indices = list(range(len(blunders)))
+
+        blunder_prompts = torch.tensor(
+            [encode_fen_prompt(chess.Board(blunders[i].fen)) for i in selected_indices],
+            dtype=torch.long,
         )
-        for row_i, (b_idx_orig, dedup) in enumerate(zip(selected_indices, deduped_top_moves)):
-            if len(dedup) >= 2:
-                mids = list(dedup.keys())
-                cps = torch.tensor([dedup[m] for m in mids], dtype=torch.float32)
-                probs = F.softmax((cps - cps.max()) / temp, dim=0)
-                blunder_soft_targets[row_i, mids] = probs
+        blunder_targets = torch.tensor(
+            [MOVE_TO_ID[blunders[i].best_move_uci] for i in selected_indices],
+            dtype=torch.long,
+        )
+
+        deduped_top_moves = [_dedup_top_moves(blunders[i].top_moves) for i in selected_indices]
+        use_soft_targets = any(len(d) >= 2 for d in deduped_top_moves)
+        if use_soft_targets:
+            blunder_soft_targets = _build_soft_target_matrix(
+                [blunders[i] for i in selected_indices],
+                model.cfg.vocab_size,
+                cp_temp,
+            )
+
+    distill_prompts: torch.Tensor | None = None
+    distill_soft_targets: torch.Tensor | None = None
+    distill_weights: torch.Tensor | None = None
+    if use_distill:
+        assert distill_examples is not None
+        distill_prompts = torch.tensor(
+            [encode_fen_prompt(chess.Board(ex.fen)) for ex in distill_examples],
+            dtype=torch.long,
+        )
+        if use_distill_ce:
+            distill_soft_targets = _build_soft_target_matrix(
+                distill_examples,
+                model.cfg.vocab_size,
+                cp_temp,
+            )
+            scale = max(1e-6, float(cp_loss_scale))
+            max_mult = max(0.0, float(cp_loss_max_mult))
+            distill_weights = torch.tensor(
+                [
+                    1.0 + max(0.0, min(max_mult, max(0.0, float(ex.cp_loss)) / scale))
+                    for ex in distill_examples
+                ],
+                dtype=torch.float32,
+            )
+        if use_distill_kl:
+            if distill_ref_logits is not None:
+                if distill_ref_logits.shape[0] != len(distill_examples):
+                    raise ValueError(
+                        f"distill_ref_logits rows ({distill_ref_logits.shape[0]}) != distill_examples len ({len(distill_examples)})"
+                    )
+                distill_ref_logits = distill_ref_logits.detach().float().cpu()
             else:
-                blunder_soft_targets[row_i, MOVE_TO_ID[blunders[b_idx_orig].best_move_uci]] = 1.0
+                distill_ref_logits = _compute_base_last_logits(
+                    model,
+                    distill_prompts,
+                    loops=loops,
+                    batch_size=max(1, int(batch_size)),
+                )
 
     use_replay = (
         replay_prompts is not None
@@ -541,17 +714,6 @@ def train_new_experts(
         else:
             replay_base_logits = replay_base_logits.detach().float().cpu()
 
-    use_motif_ce = (
-        motif_prompts is not None
-        and motif_targets is not None
-        and motif_prompts.shape[0] > 0
-        and float(motif_weight) > 0.0
-    )
-    use_motif_kl = (
-        motif_prompts is not None
-        and motif_prompts.shape[0] > 0
-        and float(motif_kl_weight) > 0.0
-    )
     if use_motif_kl:
         assert motif_prompts is not None
         if motif_ref_logits is None:
@@ -577,7 +739,7 @@ def train_new_experts(
     )
     gen = torch.Generator(device="cpu").manual_seed(int(seed))
 
-    n_b = int(blunder_prompts.shape[0])
+    n_b = int(blunder_prompts.shape[0]) if use_blunder and blunder_prompts is not None else 0
     bs = max(1, int(batch_size))
     n_r = int(replay_prompts.shape[0]) if use_replay and replay_prompts is not None else 0
     n_m = (
@@ -585,6 +747,7 @@ def train_new_experts(
         if (use_motif_ce or use_motif_kl) and motif_prompts is not None
         else 0
     )
+    n_d = int(distill_prompts.shape[0]) if use_distill and distill_prompts is not None else 0
 
     model.train()
     model.base.eval()
@@ -593,24 +756,54 @@ def train_new_experts(
     skipped_steps = 0
 
     for step_idx in range(int(steps)):
-        if n_b <= bs:
-            b_idx = torch.arange(n_b, dtype=torch.long)
-        else:
-            b_idx = torch.randint(0, n_b, (bs,), generator=gen)
-
-        bx = blunder_prompts[b_idx].to(device=device, dtype=torch.long)
-        by = blunder_targets[b_idx].to(device=device, dtype=torch.long)
-
         optimizer.zero_grad(set_to_none=True)
-        logits = model(bx, n_loops=loops)
-        last_logits = logits[:, -1, :].float()
-        if use_soft_targets and blunder_soft_targets is not None:
-            q_batch = blunder_soft_targets[b_idx].to(device=device, dtype=torch.float32)
-            blunder_loss = -(q_batch * F.log_softmax(last_logits, dim=-1)).sum(dim=-1).mean()
-        else:
-            blunder_loss = F.cross_entropy(last_logits, by)
+        loss: torch.Tensor | None = None
 
-        loss = blunder_loss if float(blunder_weight) == 1.0 else float(blunder_weight) * blunder_loss
+        if use_blunder and blunder_prompts is not None and blunder_targets is not None:
+            if n_b <= bs:
+                b_idx = torch.arange(n_b, dtype=torch.long)
+            else:
+                b_idx = torch.randint(0, n_b, (bs,), generator=gen)
+
+            bx = blunder_prompts[b_idx].to(device=device, dtype=torch.long)
+            by = blunder_targets[b_idx].to(device=device, dtype=torch.long)
+
+            logits = model(bx, n_loops=loops)
+            last_logits = logits[:, -1, :].float()
+            if use_soft_targets and blunder_soft_targets is not None:
+                q_batch = blunder_soft_targets[b_idx].to(device=device, dtype=torch.float32)
+                blunder_loss = -(q_batch * F.log_softmax(last_logits, dim=-1)).sum(dim=-1).mean()
+            else:
+                blunder_loss = F.cross_entropy(last_logits, by)
+
+            loss = blunder_loss if float(blunder_weight) == 1.0 else float(blunder_weight) * blunder_loss
+
+        if use_distill and distill_prompts is not None:
+            if n_d <= bs:
+                d_idx = torch.arange(n_d, dtype=torch.long)
+            else:
+                d_idx = torch.randint(0, n_d, (bs,), generator=gen)
+            dx = distill_prompts[d_idx].to(device=device, dtype=torch.long)
+            student_d = model(dx, n_loops=loops)[:, -1, :].float()
+            if use_distill_ce and distill_soft_targets is not None:
+                q_d = distill_soft_targets[d_idx].to(device=device, dtype=torch.float32)
+                per_ex_ce = -(q_d * F.log_softmax(student_d, dim=-1)).sum(dim=-1)
+                if cp_loss_weighting and distill_weights is not None:
+                    w_d = distill_weights[d_idx].to(device=device, dtype=torch.float32)
+                    distill_ce = (per_ex_ce * w_d).sum() / w_d.sum().clamp_min(1e-8)
+                else:
+                    distill_ce = per_ex_ce.mean()
+                d_term = float(distill_weight) * distill_ce
+                loss = d_term if loss is None else (loss + d_term)
+            if use_distill_kl and distill_ref_logits is not None:
+                ref_d = distill_ref_logits[d_idx].to(device=device, dtype=torch.float32)
+                distill_kl = F.kl_div(
+                    F.log_softmax(student_d, dim=-1),
+                    F.softmax(ref_d, dim=-1),
+                    reduction="batchmean",
+                )
+                d_kl_term = float(distill_kl_weight) * distill_kl
+                loss = d_kl_term if loss is None else (loss + d_kl_term)
 
         if (use_motif_ce or use_motif_kl) and motif_prompts is not None:
             if n_m <= bs:
@@ -621,7 +814,8 @@ def train_new_experts(
             student_m = model(mx, n_loops=loops)[:, -1, :].float()
             if use_motif_ce and motif_targets is not None:
                 my = motif_targets[m_idx].to(device=device, dtype=torch.long)
-                loss = loss + float(motif_weight) * F.cross_entropy(student_m, my)
+                m_term = float(motif_weight) * F.cross_entropy(student_m, my)
+                loss = m_term if loss is None else (loss + m_term)
             if use_motif_kl and motif_ref_logits is not None:
                 ref_m = motif_ref_logits[m_idx].to(device=device, dtype=torch.float32)
                 motif_kl = F.kl_div(
@@ -629,7 +823,8 @@ def train_new_experts(
                     F.softmax(ref_m, dim=-1),
                     reduction="batchmean",
                 )
-                loss = loss + float(motif_kl_weight) * motif_kl
+                m_kl_term = float(motif_kl_weight) * motif_kl
+                loss = m_kl_term if loss is None else (loss + m_kl_term)
 
         if use_replay and replay_prompts is not None and replay_base_logits is not None:
             if n_r <= bs:
@@ -644,7 +839,10 @@ def train_new_experts(
                 F.softmax(base_r, dim=-1),
                 reduction="batchmean",
             )
-            loss = loss + float(kl_weight) * kl
+            r_term = float(kl_weight) * kl
+            loss = r_term if loss is None else (loss + r_term)
+
+        assert loss is not None
 
         loss_val = float(loss.detach().item())
         if step_idx == 0:
@@ -710,6 +908,13 @@ class GenerationConfig:
     filter_covered_blunders: bool = False
     candidate_clusters: int = 0
     sparring_workers: int = 1
+    diverse_openings: bool = False
+    use_fresh_distill: bool = False
+    fresh_distill_k: int = 512
+    fresh_distill_weight: float = 1.5
+    fresh_distill_kl_weight: float = 1.0
+    cp_loss_weighting: bool = True
+    max_fresh_pool: int = 4096
 
 
 @torch.no_grad()
@@ -780,6 +985,8 @@ def run_generation(
     motif_pool: MotifPool | None = None,
     prior_blunders: list[BlunderExample] | None = None,
     unresolved_out: list[BlunderExample] | None = None,
+    fresh_pool: list[BlunderExample] | None = None,
+    sf_val_examples: Sequence[BlunderExample] | None = None,
 ) -> dict[str, Any]:
     """Run one sparring -> blunder-mining -> expert-spawning -> training -> Commit Gate generation."""
     out_dir = Path(output_dir)
@@ -801,10 +1008,28 @@ def run_generation(
         analyze_time_s=cfg.analyze_time_s,
         max_plies=cfg.max_plies,
         seed=cfg.seed,
+        openings=(DIVERSE_OPENINGS if cfg.diverse_openings else None),
         analyzer=analyzer,
         multipv=cfg.multipv,
         workers=cfg.sparring_workers,
     )
+
+    sf_val_fens: set[str] = {ex.fen for ex in sf_val_examples} if sf_val_examples else set()
+
+    if fresh_pool is not None:
+        combined_fresh = list(fresh_pool) + list(sparring.analyzed_positions)
+        dedup_rev: list[BlunderExample] = []
+        seen_fresh_fens: set[str] = set()
+        cap_fresh = max(1, int(cfg.max_fresh_pool))
+        for ex in reversed(combined_fresh):
+            if ex.fen not in seen_fresh_fens and ex.fen not in sf_val_fens:
+                seen_fresh_fens.add(ex.fen)
+                dedup_rev.append(ex)
+                if len(dedup_rev) >= cap_fresh:
+                    break
+        dedup_rev.reverse()
+        fresh_pool.clear()
+        fresh_pool.extend(dedup_rev)
 
     if cfg.accum_blunders and prior_blunders:
         combined_blunders: list[BlunderExample] = []
@@ -826,6 +1051,17 @@ def run_generation(
     blunder_before = evaluate_blunders(
         model, active_blunders, loops=cfg.loops, batch_size=max(1, cfg.batch_size)
     )
+    has_sf_val = sf_val_examples is not None and len(sf_val_examples) > 0
+    sf_val_before: dict[str, float] | None = None
+    if has_sf_val:
+        assert sf_val_examples is not None
+        sf_val_before = evaluate_sf_distill_set(
+            model,
+            sf_val_examples,
+            loops=cfg.loops,
+            batch_size=max(1, cfg.batch_size),
+            cp_temp=cfg.cp_temp,
+        )
 
     match_wdl = f"{sparring.wins}-{sparring.draws}-{sparring.losses}"
 
@@ -858,6 +1094,15 @@ def run_generation(
             "motif_val_before": None,
             "motif_val_after": None,
             "motif_val_delta": None,
+            "fresh_distill_used": 0,
+            "sf_val_ce_before": sf_val_before["sf_val_ce"] if sf_val_before is not None else None,
+            "sf_val_ce_after": sf_val_before["sf_val_ce"] if sf_val_before is not None else None,
+            "sf_val_ce_delta": 0.0 if sf_val_before is not None else None,
+            "sf_val_top1_before": sf_val_before["sf_val_top1"] if sf_val_before is not None else None,
+            "sf_val_top1_after": sf_val_before["sf_val_top1"] if sf_val_before is not None else None,
+            "sf_motif_val_ce_before": None,
+            "sf_motif_val_ce_after": None,
+            "sf_motif_val_ce_delta": None,
             "skipped_train_steps": 0,
             "match_wdl": match_wdl,
             "match_score": sparring.score,
@@ -924,6 +1169,15 @@ def run_generation(
                 "motif_val_before": None,
                 "motif_val_after": None,
                 "motif_val_delta": None,
+                "fresh_distill_used": 0,
+                "sf_val_ce_before": sf_val_before["sf_val_ce"] if sf_val_before is not None else None,
+                "sf_val_ce_after": sf_val_before["sf_val_ce"] if sf_val_before is not None else None,
+                "sf_val_ce_delta": 0.0 if sf_val_before is not None else None,
+                "sf_val_top1_before": sf_val_before["sf_val_top1"] if sf_val_before is not None else None,
+                "sf_val_top1_after": sf_val_before["sf_val_top1"] if sf_val_before is not None else None,
+                "sf_motif_val_ce_before": None,
+                "sf_motif_val_ce_after": None,
+                "sf_motif_val_ce_delta": None,
                 "skipped_train_steps": 0,
                 "match_wdl": match_wdl,
                 "match_score": sparring.score,
@@ -1020,6 +1274,15 @@ def run_generation(
             "motif_val_before": None,
             "motif_val_after": None,
             "motif_val_delta": None,
+            "fresh_distill_used": 0,
+            "sf_val_ce_before": sf_val_before["sf_val_ce"] if sf_val_before is not None else None,
+            "sf_val_ce_after": sf_val_before["sf_val_ce"] if sf_val_before is not None else None,
+            "sf_val_ce_delta": 0.0 if sf_val_before is not None else None,
+            "sf_val_top1_before": sf_val_before["sf_val_top1"] if sf_val_before is not None else None,
+            "sf_val_top1_after": sf_val_before["sf_val_top1"] if sf_val_before is not None else None,
+            "sf_motif_val_ce_before": None,
+            "sf_motif_val_ce_after": None,
+            "sf_motif_val_ce_delta": None,
             "skipped_train_steps": 0,
             "match_wdl": match_wdl,
             "match_score": sparring.score,
@@ -1087,6 +1350,77 @@ def run_generation(
                 )["val_nll"]
             )
 
+    distill_examples: list[BlunderExample] = []
+    distill_ref_logits: torch.Tensor | None = None
+    if (
+        cfg.use_fresh_distill
+        and fresh_pool is not None
+        and len(fresh_pool) > 0
+        and int(cfg.fresh_distill_k) > 0
+    ):
+        fresh_prompts = torch.tensor(
+            [encode_fen_prompt(chess.Board(ex.fen)) for ex in fresh_pool],
+            dtype=torch.long,
+        )
+        fresh_embs = _extract_embeddings(
+            model, fresh_prompts, batch_size=max(1, cfg.batch_size)
+        )
+        per_cluster_dk = max(1, int(cfg.fresh_distill_k) // len(novel_clusters))
+        seen_distill_fens: set[str] = set()
+        for cluster in novel_clusters:
+            retrieved = _retrieve_fresh_cone_examples(
+                fresh_pool,
+                fresh_embs,
+                cluster["prototype"],
+                cluster["threshold"],
+                max_k=per_cluster_dk,
+            )
+            for ex in retrieved:
+                if ex.fen not in seen_distill_fens and ex.fen not in sf_val_fens:
+                    seen_distill_fens.add(ex.fen)
+                    distill_examples.append(ex)
+        if distill_examples and float(cfg.fresh_distill_kl_weight) > 0.0:
+            distill_prompts_pre = torch.tensor(
+                [encode_fen_prompt(chess.Board(ex.fen)) for ex in distill_examples],
+                dtype=torch.long,
+            )
+            distill_ref_logits = _compute_model_last_logits(
+                model,
+                distill_prompts_pre,
+                loops=cfg.loops,
+                batch_size=max(1, cfg.batch_size),
+            )
+    fresh_distill_used = len(distill_examples)
+
+    sf_motif_val_examples: list[BlunderExample] = []
+    sf_motif_val_ce_before: float | None = None
+    if has_sf_val:
+        assert sf_val_examples is not None
+        sf_val_prompts = torch.tensor(
+            [encode_fen_prompt(chess.Board(ex.fen)) for ex in sf_val_examples],
+            dtype=torch.long,
+        )
+        sf_val_embs = _extract_embeddings(
+            model, sf_val_prompts, batch_size=max(1, cfg.batch_size)
+        )
+        sf_matched_mask = torch.zeros(len(sf_val_examples), dtype=torch.bool)
+        for proto, cluster in zip(accepted_protos, novel_clusters):
+            sf_matched_mask |= (sf_val_embs @ proto) > float(cluster["threshold"])
+        if bool(sf_matched_mask.any()):
+            sf_motif_val_examples = [
+                sf_val_examples[i]
+                for i in torch.nonzero(sf_matched_mask, as_tuple=False).flatten().tolist()
+            ]
+            sf_motif_val_ce_before = float(
+                evaluate_sf_distill_set(
+                    model,
+                    sf_motif_val_examples,
+                    loops=cfg.loops,
+                    batch_size=max(1, cfg.batch_size),
+                    cp_temp=cfg.cp_temp,
+                )["sf_val_ce"]
+            )
+
     pre_expert_count = len(model.experts)
     with torch.random.fork_rng(devices=[]):
         for idx, cluster in enumerate(novel_clusters):
@@ -1127,6 +1461,11 @@ def run_generation(
         blunder_weight=cfg.blunder_weight,
         motif_kl_weight=cfg.motif_kl_weight,
         motif_ref_logits=motif_ref_logits,
+        distill_examples=distill_examples if (cfg.use_fresh_distill and distill_examples) else None,
+        distill_weight=cfg.fresh_distill_weight if (cfg.use_fresh_distill and distill_examples) else 0.0,
+        distill_kl_weight=cfg.fresh_distill_kl_weight if (cfg.use_fresh_distill and distill_examples) else 0.0,
+        distill_ref_logits=distill_ref_logits if (cfg.use_fresh_distill and distill_examples) else None,
+        cp_loss_weighting=cfg.cp_loss_weighting,
     )
     skipped_train_steps = int(train_stats["skipped_steps"])
 
@@ -1164,6 +1503,41 @@ def run_generation(
         motif_val_delta = float(motif_val_after - motif_val_before)
         motif_val_improved = bool(motif_val_after < motif_val_before)
 
+    sf_val_after: dict[str, float] | None = None
+    sf_val_ce_delta: float | None = None
+    if has_sf_val and sf_val_before is not None:
+        assert sf_val_examples is not None
+        sf_val_after = evaluate_sf_distill_set(
+            model,
+            sf_val_examples,
+            loops=cfg.loops,
+            batch_size=max(1, cfg.batch_size),
+            cp_temp=cfg.cp_temp,
+        )
+        sf_val_ce_delta = float(sf_val_after["sf_val_ce"] - sf_val_before["sf_val_ce"])
+
+    sf_motif_val_ce_after: float | None = None
+    sf_motif_val_ce_delta: float | None = None
+    if sf_motif_val_examples and sf_motif_val_ce_before is not None:
+        sf_motif_val_ce_after = float(
+            evaluate_sf_distill_set(
+                model,
+                sf_motif_val_examples,
+                loops=cfg.loops,
+                batch_size=max(1, cfg.batch_size),
+                cp_temp=cfg.cp_temp,
+            )["sf_val_ce"]
+        )
+        sf_motif_val_ce_delta = float(sf_motif_val_ce_after - sf_motif_val_ce_before)
+
+    sf_val_improved = bool(
+        has_sf_val
+        and (
+            (sf_val_ce_delta is not None and sf_val_ce_delta < 0.0)
+            or (sf_motif_val_ce_delta is not None and sf_motif_val_ce_delta < 0.0)
+        )
+    )
+
     acc_improved = (
         blunder_after["blunder_fix_acc"]
         > blunder_before["blunder_fix_acc"] + float(cfg.min_blunder_acc_gain)
@@ -1177,7 +1551,7 @@ def run_generation(
     val_improved_ok = (
         True
         if not cfg.require_val_improve
-        else (val_nll_delta < 0.0 or motif_val_improved)
+        else (val_nll_delta < 0.0 or motif_val_improved or sf_val_improved)
     )
 
     committed = bool(
@@ -1248,6 +1622,15 @@ def run_generation(
         "motif_val_before": motif_val_before,
         "motif_val_after": motif_val_after,
         "motif_val_delta": motif_val_delta,
+        "fresh_distill_used": fresh_distill_used,
+        "sf_val_ce_before": sf_val_before["sf_val_ce"] if sf_val_before is not None else None,
+        "sf_val_ce_after": sf_val_after["sf_val_ce"] if sf_val_after is not None else None,
+        "sf_val_ce_delta": sf_val_ce_delta,
+        "sf_val_top1_before": sf_val_before["sf_val_top1"] if sf_val_before is not None else None,
+        "sf_val_top1_after": sf_val_after["sf_val_top1"] if sf_val_after is not None else None,
+        "sf_motif_val_ce_before": sf_motif_val_ce_before,
+        "sf_motif_val_ce_after": sf_motif_val_ce_after,
+        "sf_motif_val_ce_delta": sf_motif_val_ce_delta,
         "skipped_train_steps": skipped_train_steps,
         "match_wdl": match_wdl,
         "match_score": sparring.score,
@@ -1277,6 +1660,7 @@ def run_recursive_learning(
     baseline_sparring: bool = False,
     eval_games: int | None = None,
     motif_pool_size: int = 0,
+    sf_val_games: int = 0,
 ) -> dict[str, Any]:
     """Run multi-generation recursive learning without ever modifying base_ckpt on disk."""
     out_dir = Path(output_dir)
@@ -1354,6 +1738,42 @@ def run_recursive_learning(
         else int(cfg_template.n_games)
     )
     eval_seed = int(cfg_template.seed) + 99999
+    openings_arg = DIVERSE_OPENINGS if cfg_template.diverse_openings else None
+
+    sf_val_examples: list[BlunderExample] | None = None
+    if int(sf_val_games) > 0:
+        if openings_arg is not None:
+            half = len(openings_arg) // 2
+            sf_val_openings: tuple[str, ...] | None = tuple(
+                openings_arg[half:] + openings_arg[:half]
+            )
+        else:
+            sf_val_openings = None
+        sf_val_match = run_sparring_match(
+            model=model,
+            engine=engine,
+            n_games=int(sf_val_games),
+            opp_elo=cfg_template.opp_elo,
+            skill_level=cfg_template.skill_level,
+            loops=cfg_template.loops,
+            temp=cfg_template.temp,
+            blunder_cp=cfg_template.blunder_cp,
+            play_time_s=cfg_template.play_time_s,
+            analyze_time_s=cfg_template.analyze_time_s,
+            max_plies=cfg_template.max_plies,
+            seed=int(cfg_template.seed) + 55555,
+            openings=sf_val_openings,
+            analyzer=analyzer,
+            multipv=cfg_template.multipv,
+            workers=cfg_template.sparring_workers,
+        )
+        sf_val_dedup: list[BlunderExample] = []
+        seen_sf_val_fens: set[str] = set()
+        for ex in sf_val_match.analyzed_positions:
+            if ex.fen not in seen_sf_val_fens:
+                seen_sf_val_fens.add(ex.fen)
+                sf_val_dedup.append(ex)
+        sf_val_examples = sf_val_dedup
 
     baseline_check: dict[str, Any] | None = None
     if baseline_sparring:
@@ -1370,6 +1790,7 @@ def run_recursive_learning(
             analyze_time_s=cfg_template.analyze_time_s,
             max_plies=cfg_template.max_plies,
             seed=eval_seed,
+            openings=openings_arg,
             analyzer=analyzer,
             workers=cfg_template.sparring_workers,
         )
@@ -1390,6 +1811,7 @@ def run_recursive_learning(
 
     records: list[dict[str, Any]] = []
     accum_buf: list[BlunderExample] = []
+    fresh_pool: list[BlunderExample] | None = [] if cfg_template.use_fresh_distill else None
     for gen_idx in range(1, int(generations) + 1):
         gen_cfg = replace(
             cfg_template,
@@ -1414,6 +1836,8 @@ def run_recursive_learning(
             motif_pool=motif_pool,
             prior_blunders=accum_buf if cfg_template.accum_blunders else None,
             unresolved_out=next_unresolved,
+            fresh_pool=fresh_pool,
+            sf_val_examples=sf_val_examples,
         )
         if cfg_template.accum_blunders and next_unresolved is not None:
             accum_buf = next_unresolved
@@ -1441,6 +1865,7 @@ def run_recursive_learning(
             analyze_time_s=cfg_template.analyze_time_s,
             max_plies=cfg_template.max_plies,
             seed=eval_seed,
+            openings=openings_arg,
             analyzer=analyzer,
             workers=cfg_template.sparring_workers,
         )
@@ -1478,6 +1903,9 @@ def run_recursive_learning(
         "mean_centered_routing": model.has_routing_mean(),
         "gen0_val_nll": gen0_val_nll,
         "motif_pool_size": int(motif_pool_size),
+        "sf_val_games": int(sf_val_games),
+        "sf_val_positions": len(sf_val_examples) if sf_val_examples is not None else 0,
+        "final_fresh_pool_size": len(fresh_pool) if fresh_pool is not None else 0,
         "generations_requested": int(generations),
         "generations_committed": sum(1 for r in records if r["committed"]),
         "final_expert_count": len(model.experts),
@@ -1566,6 +1994,53 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default=1,
         help="Number of parallel worker threads / Stockfish engines for sparring matches (default: 1).",
     )
+    parser.add_argument(
+        "--diverse-openings",
+        action="store_true",
+        help="Use the 24-opening DIVERSE_OPENINGS suite for sparring and SF validation.",
+    )
+    parser.add_argument(
+        "--use-fresh-distill",
+        action="store_true",
+        help="Enable cone-matched fresh Stockfish MultiPV distillation from sparring positions.",
+    )
+    parser.add_argument(
+        "--fresh-distill-k",
+        type=int,
+        default=512,
+        help="Maximum cone-matched fresh Stockfish distillation examples per generation (default: 512).",
+    )
+    parser.add_argument(
+        "--fresh-distill-weight",
+        type=float,
+        default=1.5,
+        help="Loss weight on fresh Stockfish MultiPV soft CE distillation (default: 1.5).",
+    )
+    parser.add_argument(
+        "--fresh-distill-kl-weight",
+        type=float,
+        default=1.0,
+        help="Active-Cone Trust-Region KL regularization weight on fresh distillation examples (default: 1.0).",
+    )
+    parser.add_argument(
+        "--no-cp-loss-weighting",
+        action="store_false",
+        dest="cp_loss_weighting",
+        default=True,
+        help="Disable centipawn-loss importance weighting on fresh Stockfish distillation examples.",
+    )
+    parser.add_argument(
+        "--max-fresh-pool",
+        type=int,
+        default=4096,
+        help="Maximum deduplicated fresh analyzed positions retained across generations (default: 4096).",
+    )
+    parser.add_argument(
+        "--sf-val-games",
+        type=int,
+        default=0,
+        help="Number of disjoint held-out sparring games mined once before Gen 1 for SF validation (default: 0).",
+    )
     return parser
 
 
@@ -1612,6 +2087,13 @@ def main(argv: list[str] | None = None) -> int:
         filter_covered_blunders=args.filter_covered_blunders,
         candidate_clusters=args.candidate_clusters,
         sparring_workers=args.sparring_workers,
+        diverse_openings=args.diverse_openings,
+        use_fresh_distill=args.use_fresh_distill,
+        fresh_distill_k=args.fresh_distill_k,
+        fresh_distill_weight=args.fresh_distill_weight,
+        fresh_distill_kl_weight=args.fresh_distill_kl_weight,
+        cp_loss_weighting=args.cp_loss_weighting,
+        max_fresh_pool=args.max_fresh_pool,
     )
 
     with StockfishEngine(args.stockfish, threads=args.threads, hash_mb=args.hash_mb) as engine:
@@ -1630,6 +2112,7 @@ def main(argv: list[str] | None = None) -> int:
             baseline_sparring=args.baseline_sparring,
             eval_games=args.eval_games,
             motif_pool_size=args.motif_pool_size,
+            sf_val_games=args.sf_val_games,
         )
     return 0
 

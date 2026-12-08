@@ -32,15 +32,18 @@ from v3_learn import (
     GenerationConfig,
     MotifPool,
     _compute_model_last_logits,
+    _retrieve_fresh_cone_examples,
     build_arg_parser,
     cluster_blunders_and_calibrate,
     evaluate_fen_dataset,
+    evaluate_sf_distill_set,
     run_generation,
     run_recursive_learning,
     train_new_experts,
     unpack_fen_shard,
 )
 from v3_sparring import (
+    DIVERSE_OPENINGS,
     OPENINGS,
     BlunderExample,
     EngineAdapter,
@@ -2692,3 +2695,568 @@ def test_motif_trust_region_kl_ledger_and_cli(tmp_path: Path) -> None:
         ]
     )
     assert overrides.motif_kl_weight == pytest.approx(1.5)
+
+
+class _CloneableMultiPVMockEngine(_MultiPVMockEngine):
+    """In-process MultiPV mock engine with clone_factory() and deterministic mixed cp_loss."""
+
+    def __init__(
+        self,
+        score_cp: float = 150.0,
+        low_cp: float | None = None,
+        high_cp: float | None = None,
+    ) -> None:
+        super().__init__(score_cp=score_cp)
+        self.low_cp = low_cp
+        self.high_cp = high_cp
+
+    def analyze(
+        self,
+        board: chess.Board,
+        time_limit_s: float,
+        multipv: int = 1,
+    ) -> EngineAnalysis:
+        if board.is_game_over():
+            self.analyzed_terminal_count += 1
+        self.analyzed_fens.append(board.fen())
+        legal = sorted(board.legal_moves, key=lambda m: m.uci())
+        best_uci = legal[-1].uci() if legal else ""
+        if self.low_cp is not None and self.high_cp is not None:
+            cp = float(self.low_cp if (board.ply() % 4 < 2) else self.high_cp)
+        else:
+            cp = self.score_cp
+        k = max(1, int(multipv))
+        top_moves: list[tuple[str, float]] = []
+        if k > 1 and legal:
+            for idx, mv in enumerate(reversed(legal[-k:])):
+                top_moves.append((mv.uci(), cp - 25.0 * idx))
+        return EngineAnalysis(
+            best_move_uci=best_uci,
+            score_cp=cp,
+            top_moves=top_moves,
+        )
+
+    def clone_factory(self):
+        score_cp = self.score_cp
+        low_cp = self.low_cp
+        high_cp = self.high_cp
+
+        def _make() -> _CloneableMultiPVMockEngine:
+            return _CloneableMultiPVMockEngine(
+                score_cp=score_cp,
+                low_cp=low_cp,
+                high_cp=high_cp,
+            )
+
+        return _make
+
+
+def test_diverse_openings_and_analyzed_positions_parity() -> None:
+    assert len(OPENINGS) == 6
+    assert isinstance(DIVERSE_OPENINGS, tuple)
+    assert len(DIVERSE_OPENINGS) == 24
+
+    names: set[str] = set()
+    seqs: set[tuple[str, ...]] = set()
+    fens: set[str] = set()
+    for name, ucis in DIVERSE_OPENINGS:
+        assert name not in names
+        names.add(name)
+        seq = tuple(ucis)
+        assert len(seq) == 4
+        assert seq not in seqs
+        seqs.add(seq)
+        board = chess.Board()
+        for uci in seq:
+            mv = chess.Move.from_uci(uci)
+            assert mv in board.legal_moves
+            board.push(mv)
+        assert not board.is_game_over()
+        fens.add(board.fen())
+    assert len(fens) == 24
+
+    model = _make_tiny_model(seed=2501)
+    engine_1 = _CloneableMultiPVMockEngine(low_cp=50.0, high_cp=200.0)
+    engine_4 = _CloneableMultiPVMockEngine(low_cp=50.0, high_cp=200.0)
+
+    s1 = run_sparring_match(
+        model=model,
+        engine=engine_1,
+        n_games=4,
+        opp_elo=1320,
+        loops=2,
+        temp=0.0,
+        blunder_cp=250.0,
+        max_plies=14,
+        seed=42,
+        openings=DIVERSE_OPENINGS,
+        multipv=3,
+        workers=1,
+    )
+    s4 = run_sparring_match(
+        model=model,
+        engine=engine_4,
+        n_games=4,
+        opp_elo=1320,
+        loops=2,
+        temp=0.0,
+        blunder_cp=250.0,
+        max_plies=14,
+        seed=42,
+        openings=DIVERSE_OPENINGS,
+        multipv=3,
+        workers=4,
+    )
+
+    assert len(s1.blunders) > 0
+    assert len(s1.analyzed_positions) >= len(s1.blunders)
+    assert any(p.cp_loss < 250.0 for p in s1.analyzed_positions)
+    assert all(b.cp_loss >= 250.0 for b in s1.blunders)
+
+    s1_dict = s1.to_dict()
+    assert "analyzed_positions" in s1_dict
+    assert len(s1_dict["analyzed_positions"]) == len(s1.analyzed_positions)
+
+    assert [g.game_idx for g in s1.games] == [g.game_idx for g in s4.games] == [0, 1, 2, 3]
+    for list_1, list_4 in (
+        (s1.blunders, s4.blunders),
+        (s1.analyzed_positions, s4.analyzed_positions),
+    ):
+        assert len(list_1) == len(list_4)
+        for ex1, ex4 in zip(list_1, list_4):
+            assert ex1.game_idx == ex4.game_idx
+            assert ex1.fen == ex4.fen
+            assert ex1.mimi_move_uci == ex4.mimi_move_uci
+            assert ex1.best_move_uci == ex4.best_move_uci
+            assert ex1.cp_loss == pytest.approx(ex4.cp_loss)
+            assert ex1.ply == ex4.ply
+            assert ex1.phase == ex4.phase
+            assert ex1.top_moves == ex4.top_moves
+
+
+def test_sf_distill_eval_and_cone_training() -> None:
+    model = _make_tiny_model(seed=2502)
+
+    # 1. evaluate_sf_distill_set on empty list
+    empty_metrics = evaluate_sf_distill_set(model, [], loops=2, batch_size=4)
+    assert empty_metrics == {
+        "sf_val_ce": 0.0,
+        "sf_val_top1": 0.0,
+        "sf_val_activation_rate": 0.0,
+    }
+
+    # Build MultiPV + single-move fallback examples
+    boards: list[chess.Board] = []
+    for _, ucis in DIVERSE_OPENINGS[:4]:
+        b = chess.Board()
+        for uci in ucis:
+            b.push(chess.Move.from_uci(uci))
+        boards.append(b)
+
+    examples: list[BlunderExample] = []
+    for i, b in enumerate(boards):
+        legal = sorted(b.legal_moves, key=lambda m: m.uci())
+        m1, m2 = legal[-1].uci(), legal[-2].uci()
+        top_moves = [(m1, 120.0), (m2, 80.0)] if i % 2 == 0 else []
+        examples.append(
+            BlunderExample(
+                fen=b.fen(),
+                mimi_move_uci=legal[0].uci(),
+                best_move_uci=m1,
+                cp_loss=180.0 if i % 2 == 0 else 40.0,
+                eval_before_cp=120.0,
+                eval_after_cp=-60.0,
+                game_idx=0,
+                ply=4 + i,
+                phase="opening",
+                top_moves=top_moves,
+            )
+        )
+
+    cp_temp = 80.0
+    metrics = evaluate_sf_distill_set(model, examples, loops=2, batch_size=2, cp_temp=cp_temp)
+    prompts = torch.tensor(
+        [encode_fen_prompt(chess.Board(ex.fen)) for ex in examples],
+        dtype=torch.long,
+    )
+    with torch.no_grad():
+        logits = model(prompts, n_loops=2)[:, -1, :].float()
+        log_probs = F.log_softmax(logits, dim=-1)
+    expected_ces: list[float] = []
+    for i, ex in enumerate(examples):
+        q = torch.zeros(model.cfg.vocab_size, dtype=torch.float32)
+        if ex.top_moves:
+            ids = [MOVE_TO_ID[u] for u, _ in ex.top_moves]
+            cps = torch.tensor([c for _, c in ex.top_moves], dtype=torch.float32)
+            probs = torch.softmax((cps - cps.max()) / cp_temp, dim=0)
+            for mid, p in zip(ids, probs.tolist()):
+                q[mid] = p
+        else:
+            q[MOVE_TO_ID[ex.best_move_uci]] = 1.0
+        expected_ces.append(float(-(q * log_probs[i]).sum().item()))
+
+    assert metrics["sf_val_ce"] == pytest.approx(sum(expected_ces) / len(expected_ces), rel=1e-5)
+    assert 0.0 <= metrics["sf_val_top1"] <= 100.0
+    assert 0.0 <= metrics["sf_val_activation_rate"] <= 1.0
+
+    # 2. _retrieve_fresh_cone_examples filtering, max_k, and descending similarity order
+    proto = torch.tensor([1.0, 0.0, 0.0, 0.0], dtype=torch.float32)
+    pool_embs = torch.tensor(
+        [
+            [0.40, 0.9165, 0.0, 0.0],  # sim ~0.40 (below 0.60 - 0.05 = 0.55)
+            [0.80, 0.60, 0.0, 0.0],    # sim = 0.80
+            [0.95, 0.3122, 0.0, 0.0],  # sim ~0.95
+            [0.60, 0.80, 0.0, 0.0],    # sim = 0.60 (above 0.55)
+        ],
+        dtype=torch.float32,
+    )
+    retrieved = _retrieve_fresh_cone_examples(
+        examples,
+        pool_embs,
+        proto,
+        threshold=0.60,
+        max_k=2,
+        sim_slack=0.05,
+    )
+    assert len(retrieved) == 2
+    assert [ex.fen for ex in retrieved] == [examples[2].fen, examples[1].fen]
+
+    # 3. train_new_experts with distill_examples, cp_loss_weighting, and distill_kl_weight
+    with torch.no_grad():
+        emb_proto = model.board_embedding(prompts).mean(dim=0)
+    ref_logits = _compute_model_last_logits(model, prompts, loops=2, batch_size=4)
+
+    def _spawn_clone(seed: int) -> GrowingLoopedDecoder:
+        m = _make_tiny_model(seed=seed)
+        with torch.random.fork_rng(devices=[]):
+            torch.manual_seed(777)
+            m.spawn_expert(
+                prototype=emb_proto,
+                threshold=-1.0,
+                rank=4,
+                name="distill_exp",
+                generation=1,
+                n_samples=len(examples),
+            )
+        m.freeze_all()
+        for p in m.experts[-1].parameters():
+            p.requires_grad = True
+        return m
+
+    model_no_kl = _spawn_clone(seed=2502)
+    model_with_kl = _spawn_clone(seed=2502)
+    ce_before = evaluate_sf_distill_set(model_with_kl, examples, loops=2, batch_size=4)["sf_val_ce"]
+
+    train_new_experts(
+        model=model_no_kl,
+        blunders=examples[:1],
+        cluster_indices=[[0]],
+        steps=20,
+        lr=2e-2,
+        kl_weight=0.0,
+        loops=2,
+        batch_size=4,
+        seed=99,
+        distill_examples=examples,
+        distill_weight=1.5,
+        distill_kl_weight=0.0,
+        distill_ref_logits=ref_logits,
+        cp_loss_weighting=True,
+    )
+    train_new_experts(
+        model=model_with_kl,
+        blunders=examples[:1],
+        cluster_indices=[[0]],
+        steps=20,
+        lr=2e-2,
+        kl_weight=0.0,
+        loops=2,
+        batch_size=4,
+        seed=99,
+        distill_examples=examples,
+        distill_weight=1.5,
+        distill_kl_weight=2.0,
+        distill_ref_logits=ref_logits,
+        cp_loss_weighting=True,
+    )
+
+    ce_after = evaluate_sf_distill_set(model_with_kl, examples, loops=2, batch_size=4)["sf_val_ce"]
+    assert ce_after < ce_before
+
+    with torch.no_grad():
+        logits_no_kl = model_no_kl(prompts, n_loops=2)[:, -1, :].float()
+        logits_with_kl = model_with_kl(prompts, n_loops=2)[:, -1, :].float()
+    kl_no_kl = float(
+        F.kl_div(
+            F.log_softmax(logits_no_kl, dim=-1),
+            F.softmax(ref_logits, dim=-1),
+            reduction="batchmean",
+        ).item()
+    )
+    kl_with_kl = float(
+        F.kl_div(
+            F.log_softmax(logits_with_kl, dim=-1),
+            F.softmax(ref_logits, dim=-1),
+            reduction="batchmean",
+        ).item()
+    )
+    assert kl_with_kl < kl_no_kl
+
+    # distill_ref_logits=None fallback + blunder_weight=0.0
+    model_fb = _spawn_clone(seed=2502)
+    fb_stats = train_new_experts(
+        model=model_fb,
+        blunders=examples[:1],
+        cluster_indices=[[0]],
+        steps=5,
+        lr=1e-2,
+        kl_weight=0.0,
+        loops=2,
+        batch_size=4,
+        seed=99,
+        blunder_weight=0.0,
+        distill_examples=examples,
+        distill_weight=1.5,
+        distill_kl_weight=1.0,
+        distill_ref_logits=None,
+        cp_loss_weighting=True,
+    )
+    assert fb_stats["steps"] == 5
+
+    # Mismatched distill_ref_logits row count raises ValueError
+    with pytest.raises(ValueError, match="distill_ref_logits"):
+        train_new_experts(
+            model=model_fb,
+            blunders=examples[:1],
+            cluster_indices=[[0]],
+            steps=2,
+            lr=1e-2,
+            kl_weight=0.0,
+            loops=2,
+            batch_size=4,
+            seed=99,
+            distill_examples=examples,
+            distill_weight=1.5,
+            distill_kl_weight=1.0,
+            distill_ref_logits=ref_logits[:-1],
+        )
+
+
+def test_v35_fresh_distill_sf_val_gate_and_cli(tmp_path: Path) -> None:
+    # 1. End-to-end run_recursive_learning with fresh distillation + SF validation
+    base_model = _make_tiny_model(seed=2503)
+    base_ckpt = tmp_path / "base_v35.pt"
+    save_v3_checkpoint(base_model, base_ckpt, meta={"mode": "fen"})
+
+    val_shard = tmp_path / "val_v35.bin"
+    _write_packed_fen_shard(val_shard, n_rows=2, positions_per_row=7)
+
+    out_dir = tmp_path / "v35_run"
+    base_cfg = GenerationConfig(
+        n_games=2,
+        opp_elo=1320,
+        loops=2,
+        temp=0.0,
+        blunder_cp=150.0,
+        max_plies=12,
+        max_clusters=1,
+        min_cluster_size=1,
+        rank=4,
+        min_threshold=-1.0,
+        max_threshold=0.95,
+        threshold_margin=0.0,
+        train_steps=8,
+        lr=1e-2,
+        kl_weight=0.0,
+        batch_size=8,
+        forget_limit=1.0,
+        require_val_improve=False,
+        multipv=3,
+        diverse_openings=True,
+        use_fresh_distill=True,
+        fresh_distill_k=8,
+        fresh_distill_weight=1.5,
+        fresh_distill_kl_weight=0.5,
+        cp_loss_weighting=True,
+        max_fresh_pool=12,
+        seed=42,
+    )
+    summary = run_recursive_learning(
+        base_ckpt=base_ckpt,
+        val_shard=val_shard,
+        output_dir=out_dir,
+        engine=_CloneableMultiPVMockEngine(score_cp=150.0),
+        generations=2,
+        base_cfg=base_cfg,
+        val_positions=14,
+        replay_positions=8,
+        sf_val_games=2,
+    )
+    assert 0 < summary["final_fresh_pool_size"] <= 12
+    assert summary["sf_val_positions"] > 0
+
+    ledger_lines = [
+        json.loads(line)
+        for line in (out_dir / "generations.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert len(ledger_lines) == 2
+    sf_keys = (
+        "fresh_distill_used",
+        "sf_val_ce_before",
+        "sf_val_ce_after",
+        "sf_val_ce_delta",
+        "sf_val_top1_before",
+        "sf_val_top1_after",
+        "sf_motif_val_ce_before",
+        "sf_motif_val_ce_after",
+        "sf_motif_val_ce_delta",
+    )
+    for rec in ledger_lines:
+        for k in sf_keys:
+            assert k in rec
+        assert rec["fresh_distill_used"] > 0
+        assert isinstance(rec["sf_val_ce_before"], float)
+        assert isinstance(rec["sf_motif_val_ce_before"], float)
+
+    # 2. SF-val improvement approves commit when val_nll_delta > 0 and <= forget_limit,
+    #    AND rolls back with forgetting_limit_exceeded when forget_limit < val_nll_delta.
+    gate_engine = _CloneableMultiPVMockEngine(score_cp=150.0)
+    gate_model_a = _make_tiny_model(seed=2504)
+    sf_probe = run_sparring_match(
+        model=gate_model_a,
+        engine=gate_engine,
+        n_games=1,
+        opp_elo=1320,
+        loops=2,
+        temp=0.0,
+        blunder_cp=150.0,
+        max_plies=10,
+        seed=42,
+        multipv=3,
+    )
+    sf_val_ex = sf_probe.analyzed_positions[:4]
+    assert len(sf_val_ex) > 0
+
+    # Construct Lichess val set with deliberately contrasting targets so training toward SF moves
+    # improves SF-val CE while slightly increasing val_nll (val_nll_delta > 0).
+    gate_val_prompts = torch.tensor(
+        [encode_fen_prompt(chess.Board(ex.fen)) for ex in sf_val_ex],
+        dtype=torch.long,
+    )
+    gate_val_targets = torch.full((len(sf_val_ex),), 10, dtype=torch.long)
+
+    gate_cfg_approve = GenerationConfig(
+        generation=1,
+        n_games=1,
+        opp_elo=1320,
+        loops=2,
+        temp=0.0,
+        blunder_cp=150.0,
+        max_plies=10,
+        max_clusters=1,
+        min_cluster_size=1,
+        rank=4,
+        min_threshold=-1.0,
+        max_threshold=0.95,
+        threshold_margin=0.0,
+        train_steps=25,
+        lr=5e-2,
+        kl_weight=0.0,
+        batch_size=4,
+        forget_limit=5.0,
+        require_val_improve=True,
+        multipv=3,
+        use_fresh_distill=True,
+        fresh_distill_k=8,
+        fresh_distill_weight=1.5,
+        fresh_distill_kl_weight=0.0,
+        seed=42,
+    )
+    rec_approve = run_generation(
+        model=gate_model_a,
+        engine=_CloneableMultiPVMockEngine(score_cp=150.0),
+        output_dir=tmp_path / "gate_approve",
+        cfg=gate_cfg_approve,
+        val_prompts=gate_val_prompts,
+        val_targets=gate_val_targets,
+        fresh_pool=[],
+        sf_val_examples=sf_val_ex,
+    )
+    assert rec_approve["val_nll_delta"] > 0.0
+    assert rec_approve["sf_val_ce_delta"] is not None
+    assert rec_approve["sf_val_ce_delta"] < 0.0
+    assert rec_approve["committed"] is True
+    assert rec_approve["rollback_reason"] is None
+
+    # Tightening forget_limit below val_nll_delta must still roll back despite SF-val improvement
+    gate_model_b = _make_tiny_model(seed=2504)
+    gate_cfg_reject = GenerationConfig(
+        **{
+            **gate_cfg_approve.__dict__,
+            "forget_limit": rec_approve["val_nll_delta"] * 0.5,
+        }
+    )
+    rec_reject = run_generation(
+        model=gate_model_b,
+        engine=_CloneableMultiPVMockEngine(score_cp=150.0),
+        output_dir=tmp_path / "gate_reject",
+        cfg=gate_cfg_reject,
+        val_prompts=gate_val_prompts,
+        val_targets=gate_val_targets,
+        fresh_pool=[],
+        sf_val_examples=sf_val_ex,
+    )
+    assert rec_reject["sf_val_ce_delta"] is not None
+    assert rec_reject["sf_val_ce_delta"] < 0.0
+    assert rec_reject["committed"] is False
+    assert rec_reject["rollback_reason"] == "forgetting_limit_exceeded"
+
+    # 3. GenerationConfig defaults and build_arg_parser() defaults & overrides for all 8 CLI flags
+    default_cfg = GenerationConfig()
+    assert default_cfg.diverse_openings is False
+    assert default_cfg.use_fresh_distill is False
+    assert default_cfg.fresh_distill_k == 512
+    assert default_cfg.fresh_distill_weight == pytest.approx(1.5)
+    assert default_cfg.fresh_distill_kl_weight == pytest.approx(1.0)
+    assert default_cfg.cp_loss_weighting is True
+    assert default_cfg.max_fresh_pool == 4096
+
+    parser = build_arg_parser()
+    base_args = ["--base-ckpt", "base.pt", "--val-shard", "val.bin", "--stockfish", "sf"]
+    defaults = parser.parse_args(base_args)
+    assert defaults.diverse_openings is False
+    assert defaults.use_fresh_distill is False
+    assert defaults.fresh_distill_k == 512
+    assert defaults.fresh_distill_weight == pytest.approx(1.5)
+    assert defaults.fresh_distill_kl_weight == pytest.approx(1.0)
+    assert defaults.cp_loss_weighting is True
+    assert defaults.max_fresh_pool == 4096
+    assert defaults.sf_val_games == 0
+
+    overrides = parser.parse_args(
+        base_args
+        + [
+            "--diverse-openings",
+            "--use-fresh-distill",
+            "--fresh-distill-k",
+            "256",
+            "--fresh-distill-weight",
+            "2.25",
+            "--fresh-distill-kl-weight",
+            "0.5",
+            "--no-cp-loss-weighting",
+            "--max-fresh-pool",
+            "1024",
+            "--sf-val-games",
+            "4",
+        ]
+    )
+    assert overrides.diverse_openings is True
+    assert overrides.use_fresh_distill is True
+    assert overrides.fresh_distill_k == 256
+    assert overrides.fresh_distill_weight == pytest.approx(2.25)
+    assert overrides.fresh_distill_kl_weight == pytest.approx(0.5)
+    assert overrides.cp_loss_weighting is False
+    assert overrides.max_fresh_pool == 1024
+    assert overrides.sf_val_games == 4

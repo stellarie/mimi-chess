@@ -33,6 +33,34 @@ OPENINGS: list[tuple[str, list[str]]] = [
     ("KID", ["d2d4", "g8f6", "c2c4", "g7g6"]),
 ]
 
+# 24 balanced, distinct, 4-ply tournament openings for diverse sparring & distillation
+DIVERSE_OPENINGS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("Italian/Open", ("e2e4", "e7e5", "g1f3", "b8c6")),
+    ("Sicilian Najdorf/Open", ("e2e4", "c7c5", "g1f3", "d7d6")),
+    ("Sicilian Classical", ("e2e4", "c7c5", "g1f3", "b8c6")),
+    ("Sicilian Kan/Taimanov", ("e2e4", "c7c5", "g1f3", "e7e6")),
+    ("French Defense", ("e2e4", "e7e6", "d2d4", "d7d5")),
+    ("Caro-Kann Defense", ("e2e4", "c7c6", "d2d4", "d7d5")),
+    ("Petroff Defense", ("e2e4", "e7e5", "g1f3", "g8f6")),
+    ("Philidor Defense", ("e2e4", "e7e5", "g1f3", "d7d6")),
+    ("Vienna Game", ("e2e4", "e7e5", "b1c3", "g8f6")),
+    ("Scandinavian Defense", ("e2e4", "d7d5", "e4d5", "d8d5")),
+    ("Pirc Defense", ("e2e4", "d7d6", "d2d4", "g8f6")),
+    ("Alekhine Defense", ("e2e4", "g8f6", "e4e5", "f6d5")),
+    ("Queens Gambit Declined", ("d2d4", "d7d5", "c2c4", "e7e6")),
+    ("Slav Defense", ("d2d4", "d7d5", "c2c4", "c7c6")),
+    ("Queens Gambit Accepted", ("d2d4", "d7d5", "c2c4", "d5c4")),
+    ("London System", ("d2d4", "d7d5", "c1f4", "g8f6")),
+    ("Kings Indian Defense", ("d2d4", "g8f6", "c2c4", "g7g6")),
+    ("Nimzo/Queens Indian", ("d2d4", "g8f6", "c2c4", "e7e6")),
+    ("Benoni/Modern Benoni", ("d2d4", "g8f6", "c2c4", "c7c5")),
+    ("Dutch Defense", ("d2d4", "f7f5", "g2g3", "g8f6")),
+    ("English Symmetrical", ("c2c4", "c7c5", "b1c3", "b8c6")),
+    ("English Reversed Sicilian", ("c2c4", "e7e5", "b1c3", "g8f6")),
+    ("Reti Opening", ("g1f3", "d7d5", "c2c4", "e7e6")),
+    ("Catalan/Kings Indian Attack", ("g1f3", "g8f6", "g2g3", "d7d5")),
+)
+
 
 @dataclass
 class EngineAnalysis:
@@ -304,6 +332,7 @@ class SparringGameResult:
     avg_ms: float
     blunders: list[BlunderExample] = field(default_factory=list)
     moves_uci: list[str] = field(default_factory=list)
+    analyzed_positions: list[BlunderExample] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -318,6 +347,7 @@ class SparringGameResult:
             "avg_ms": self.avg_ms,
             "blunders": [b.to_dict() for b in self.blunders],
             "moves_uci": list(self.moves_uci),
+            "analyzed_positions": [b.to_dict() for b in self.analyzed_positions],
         }
 
 
@@ -337,6 +367,7 @@ class SparringSummary:
     est_elo: float | None
     elo_clamped: bool
     opp_elo: int | None
+    analyzed_positions: list[BlunderExample] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -352,6 +383,7 @@ class SparringSummary:
             "est_elo": self.est_elo,
             "elo_clamped": self.elo_clamped,
             "opp_elo": self.opp_elo,
+            "analyzed_positions": [b.to_dict() for b in self.analyzed_positions],
         }
 
 
@@ -561,6 +593,7 @@ def play_sparring_game(
 
     mimi_times: list[float] = []
     blunders: list[BlunderExample] = []
+    analyzed_positions: list[BlunderExample] = []
 
     score = 0.5
     result_str = "draw"
@@ -611,30 +644,18 @@ def play_sparring_game(
                     after_analysis = eval_engine.analyze(board, analyze_time_s)
                     eval_after_cp = -after_analysis.score_cp
 
-                cp_loss = max(0.0, before_analysis.score_cp - eval_after_cp)
-                if (
-                    cp_loss >= blunder_cp
-                    and before_analysis.best_move_uci in MOVE_TO_ID
-                    and before_analysis.best_move_uci != mv.uci()
-                ):
-                    blunders.append(
-                        BlunderExample(
-                            fen=fen_before,
-                            mimi_move_uci=mv.uci(),
-                            best_move_uci=before_analysis.best_move_uci,
-                            cp_loss=round(cp_loss, 2),
-                            eval_before_cp=round(before_analysis.score_cp, 2),
-                            eval_after_cp=round(eval_after_cp, 2),
-                            game_idx=game_idx,
-                            ply=ply_before,
-                            phase=phase_before,
-                            top_moves=[
-                                (uci, round(float(cp), 2))
-                                for uci, cp in before_analysis.top_moves
-                                if uci in MOVE_TO_ID
-                            ],
-                        )
-                    )
+                _record_analyzed_and_maybe_blunder(
+                    analyzed_positions=analyzed_positions,
+                    blunders=blunders,
+                    game_idx=game_idx,
+                    fen_before=fen_before,
+                    mv_uci=mv.uci(),
+                    before_analysis=before_analysis,
+                    eval_after_cp=eval_after_cp,
+                    ply_before=ply_before,
+                    phase_before=phase_before,
+                    blunder_cp=blunder_cp,
+                )
         else:
             mv = engine.play(board, play_time_s)
             board.push(mv)
@@ -659,6 +680,7 @@ def play_sparring_game(
         avg_ms=round(avg_ms, 2),
         blunders=blunders,
         moves_uci=moves_uci,
+        analyzed_positions=analyzed_positions,
     )
 
 
@@ -668,6 +690,7 @@ def _summarize_sparring_games(
 ) -> SparringSummary:
     """Aggregate a sorted list of SparringGameResult objects into a SparringSummary."""
     all_blunders: list[BlunderExample] = []
+    all_analyzed_positions: list[BlunderExample] = []
     wins = 0
     draws = 0
     losses = 0
@@ -676,6 +699,7 @@ def _summarize_sparring_games(
 
     for rec in games:
         all_blunders.extend(rec.blunders)
+        all_analyzed_positions.extend(rec.analyzed_positions)
         if rec.result == "win":
             wins += 1
         elif rec.result == "draw":
@@ -708,6 +732,7 @@ def _summarize_sparring_games(
         est_elo=round(est_elo, 1) if est_elo is not None else None,
         elo_clamped=elo_clamped,
         opp_elo=opp_elo,
+        analyzed_positions=all_analyzed_positions,
     )
 
 
@@ -725,6 +750,7 @@ class _SparringGameState:
     gen: torch.Generator
     mimi_times: list[float] = field(default_factory=list)
     blunders: list[BlunderExample] = field(default_factory=list)
+    analyzed_positions: list[BlunderExample] = field(default_factory=list)
 
 
 def _finalize_sparring_state(
@@ -746,6 +772,7 @@ def _finalize_sparring_state(
         avg_ms=round(avg_ms, 2),
         blunders=st.blunders,
         moves_uci=st.moves_uci,
+        analyzed_positions=st.analyzed_positions,
     )
 
 
@@ -764,6 +791,43 @@ def _check_sparring_state_done(
     return None
 
 
+def _record_analyzed_and_maybe_blunder(
+    analyzed_positions: list[BlunderExample],
+    blunders: list[BlunderExample],
+    *,
+    game_idx: int,
+    fen_before: str,
+    mv_uci: str,
+    before_analysis: EngineAnalysis,
+    eval_after_cp: float,
+    ply_before: int,
+    phase_before: str,
+    blunder_cp: float,
+) -> None:
+    if before_analysis.best_move_uci not in MOVE_TO_ID:
+        return
+    cp_loss = max(0.0, before_analysis.score_cp - eval_after_cp)
+    example = BlunderExample(
+        fen=fen_before,
+        mimi_move_uci=mv_uci,
+        best_move_uci=before_analysis.best_move_uci,
+        cp_loss=round(cp_loss, 2),
+        eval_before_cp=round(before_analysis.score_cp, 2),
+        eval_after_cp=round(eval_after_cp, 2),
+        game_idx=game_idx,
+        ply=ply_before,
+        phase=phase_before,
+        top_moves=[
+            (uci, round(float(cp), 2))
+            for uci, cp in before_analysis.top_moves
+            if uci in MOVE_TO_ID
+        ],
+    )
+    analyzed_positions.append(example)
+    if cp_loss >= blunder_cp and before_analysis.best_move_uci != mv_uci:
+        blunders.append(example)
+
+
 def _maybe_record_blunder(
     st: _SparringGameState,
     fen_before: str,
@@ -774,30 +838,18 @@ def _maybe_record_blunder(
     phase_before: str,
     blunder_cp: float,
 ) -> None:
-    cp_loss = max(0.0, before_analysis.score_cp - eval_after_cp)
-    if (
-        cp_loss >= blunder_cp
-        and before_analysis.best_move_uci in MOVE_TO_ID
-        and before_analysis.best_move_uci != mv_uci
-    ):
-        st.blunders.append(
-            BlunderExample(
-                fen=fen_before,
-                mimi_move_uci=mv_uci,
-                best_move_uci=before_analysis.best_move_uci,
-                cp_loss=round(cp_loss, 2),
-                eval_before_cp=round(before_analysis.score_cp, 2),
-                eval_after_cp=round(eval_after_cp, 2),
-                game_idx=st.game_idx,
-                ply=ply_before,
-                phase=phase_before,
-                top_moves=[
-                    (uci, round(float(cp), 2))
-                    for uci, cp in before_analysis.top_moves
-                    if uci in MOVE_TO_ID
-                ],
-            )
-        )
+    _record_analyzed_and_maybe_blunder(
+        analyzed_positions=st.analyzed_positions,
+        blunders=st.blunders,
+        game_idx=st.game_idx,
+        fen_before=fen_before,
+        mv_uci=mv_uci,
+        before_analysis=before_analysis,
+        eval_after_cp=eval_after_cp,
+        ply_before=ply_before,
+        phase_before=phase_before,
+        blunder_cp=blunder_cp,
+    )
 
 
 def run_sparring_match(
