@@ -34,7 +34,7 @@ DEFAULT_MODEL_PATH = Path(os.environ.get("MIMI_MODEL_PATH", str(BASE_DIR / "mode
 
 
 class _RuntimeState:
-    model: Decoder | None = None
+    model: Any = None
     meta: dict[str, Any] = {}
     model_path: Path = DEFAULT_MODEL_PATH
 
@@ -173,13 +173,13 @@ _PST_BY_TYPE: tuple[tuple[int, float, tuple[float, ...]], ...] = (
 _ROOT_PRIOR_TIEBREAK_CP = 25.0
 
 
-def _policy_logits(
+def _policy_logits_with_routing(
     board: chess.Board,
     move_history: list[str],
     mimi_color: str,
     loops: int,
-) -> tuple[list[int], torch.Tensor]:
-    """Run Mimi's neural policy on ``board`` and return (legal_ids, legal_logits)."""
+) -> tuple[list[int], torch.Tensor, list[dict[str, Any]]]:
+    """Run Mimi's neural policy on ``board`` and return (legal_ids, legal_logits, active_experts)."""
     assert state.model is not None
     legal_ids = legal_move_ids(board)
     if state.meta.get("mode") == "fen":
@@ -192,10 +192,29 @@ def _policy_logits(
             move_ids = move_ids[-max_moves:]
         seq = [BOS_ID, outcome_id, *move_ids]
     ids = torch.tensor([seq], dtype=torch.long)
+    active_experts: list[dict[str, Any]] = []
     with torch.no_grad():
-        logits = state.model(ids, n_loops=loops)[0, -1].float()
+        if hasattr(state.model, "forward_with_routing"):
+            logits_out, routing_info = state.model.forward_with_routing(ids, n_loops=loops)
+            logits = logits_out[0, -1].float()
+            active_experts = routing_info[0] if routing_info else []
+        else:
+            logits = state.model(ids, n_loops=loops)[0, -1].float()
     legal_tensor = torch.tensor(legal_ids, dtype=torch.long)
-    return legal_ids, logits.index_select(0, legal_tensor)
+    return legal_ids, logits.index_select(0, legal_tensor), active_experts
+
+
+def _policy_logits(
+    board: chess.Board,
+    move_history: list[str],
+    mimi_color: str,
+    loops: int,
+) -> tuple[list[int], torch.Tensor]:
+    """Run Mimi's neural policy on ``board`` and return (legal_ids, legal_logits)."""
+    legal_ids, legal_logits, _ = _policy_logits_with_routing(
+        board, move_history, mimi_color, loops
+    )
+    return legal_ids, legal_logits
 
 
 def _eval_static(board: chess.Board) -> float:
@@ -845,6 +864,61 @@ def _neural_alphabeta(
     return best_move, best_pv, nodes[0], best_score, tree
 
 
+def search_move_for_model(
+    model: Any,
+    board: chess.Board,
+    move_history: list[str],
+    mimi_color: str,
+    *,
+    depth: int = 2,
+    beam: int = 3,
+    loops: int = 4,
+    max_nodes: int = 4000,
+    max_time_s: float = 20.0,
+) -> tuple[chess.Move, float]:
+    """Run Mimi's neural policy + optional alpha-beta search for an explicit model."""
+    swapped = state.model is not model
+    prev_model = state.model
+    prev_meta = state.meta
+    if swapped:
+        state.model = model
+        state.meta = {"mode": "fen"}
+    try:
+        t0 = time.perf_counter()
+        legal_ids, legal_logits = _policy_logits(board, move_history, mimi_color, loops)
+        if not legal_ids:
+            raise ValueError("Board has no legal moves")
+        if int(depth) > 0:
+            raw_probs = torch.softmax(legal_logits, dim=-1).tolist()
+            root_cands = _select_candidates(
+                board,
+                legal_ids,
+                raw_probs,
+                neural_k=max(int(beam), 5),
+                max_tactical_extras=3,
+            )
+            best_mv, _, _, _, _ = _neural_alphabeta(
+                board=board,
+                move_history=move_history,
+                mimi_color=mimi_color,
+                loops=loops,
+                depth=int(depth),
+                beam=int(beam),
+                root_candidates=root_cands,
+                max_nodes=max_nodes,
+                max_time_s=max_time_s,
+            )
+        else:
+            best_idx = int(torch.argmax(legal_logits).item())
+            best_mv = chess.Move.from_uci(ID_TO_MOVE[legal_ids[best_idx]])
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        return best_mv, elapsed_ms
+    finally:
+        if swapped:
+            state.model = prev_model
+            state.meta = prev_meta
+
+
 def _replay_board(moves: list[str]) -> tuple[chess.Board, list[str]]:
     board = chess.Board()
     san_history: list[str] = []
@@ -904,6 +978,24 @@ async def index():
 
 @app.get("/api/health")
 async def health():
+    if state.model is None:
+        brain = None
+    elif hasattr(state.model, "brain_summary"):
+        brain = state.model.brain_summary()
+    else:
+        base_params = int(
+            state.meta.get("params", sum(p.numel() for p in state.model.parameters()))
+        )
+        brain = {
+            "architecture": "v2_looped_decoder",
+            "base_params": base_params,
+            "expert_params": 0,
+            "total_params": base_params,
+            "active_params_upper_bound": base_params,
+            "expert_count": 0,
+            "top_k": 0,
+            "experts": [],
+        }
     return {
         "status": "ok",
         "mode": "model" if state.model is not None else "demo",
@@ -912,6 +1004,7 @@ async def health():
         "vocab_size": VOCAB_SIZE,
         "config": state.model.cfg.dict() if state.model is not None else None,
         "meta": state.meta if state.model is not None else None,
+        "brain": brain,
     }
 
 
@@ -954,6 +1047,7 @@ def make_move(req: MoveRequest):
             "tree": None,
             "legal_moves": [],
             "san_history": san_history,
+            "active_experts": [],
         }
 
     legal_ids = legal_move_ids(board)
@@ -965,9 +1059,12 @@ def make_move(req: MoveRequest):
     pv_san: list[str] = []
     eval_cp: float | None = None
     search_tree: dict[str, Any] | None = None
+    active_experts: list[dict[str, Any]] = []
 
     if state.model is not None:
-        legal_ids, legal_logits = _policy_logits(board, req.moves, req.mimi_color, req.loops)
+        legal_ids, legal_logits, active_experts = _policy_logits_with_routing(
+            board, req.moves, req.mimi_color, req.loops
+        )
 
         if req.temp <= 1e-5:
             probs = torch.softmax(legal_logits, dim=-1)
@@ -1056,4 +1153,5 @@ def make_move(req: MoveRequest):
         "tree": search_tree,
         "legal_moves": _serialize_legal_moves(board),
         "san_history": san_history,
+        "active_experts": active_experts,
     }

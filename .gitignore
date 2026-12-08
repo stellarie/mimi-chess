@@ -5,3 +5,10 @@ venv/
 .env
 .DS_Store
 Thumbs.db
+*.bin
+*.exe
+*.zip
+ckpt.pt
+runs/
+tokens/
+tokens_fen/

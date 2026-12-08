@@ -216,9 +216,26 @@ class Decoder(nn.Module):
         return x @ self.embed.weight.t()
 
 
-def load_checkpoint(path: str | Path, device: str = "cpu") -> tuple[Decoder, dict[str, Any]]:
-    """Load a little-infer model.pt checkpoint into a standalone Decoder."""
+def load_checkpoint(path: str | Path, device: str = "cpu") -> tuple[nn.Module, dict[str, Any]]:
+    """Load a v2 Decoder or v3 GrowingLoopedDecoder checkpoint."""
     ckpt = torch.load(path, map_location=device, weights_only=False)
+    if "v3" in ckpt or "v3_experts" in ckpt:
+        from expert_bank import GrowingLoopedDecoder
+
+        model = GrowingLoopedDecoder.from_checkpoint_dict(ckpt, device=device)
+        model.eval()
+        meta = {
+            "mode": ckpt.get("mode", "uci"),
+            "step": ckpt.get("step"),
+            "val_nats_subset": ckpt.get("val_nats_subset"),
+            "val_top1_acc": ckpt.get("val_top1_acc"),
+            "params": model.total_params(),
+            "v3": True,
+            "generation": int(ckpt.get("generation", 0)),
+            "v3_experts": model.brain_summary(),
+        }
+        return model, meta
+
     cfg = Config.from_dict(ckpt["config"])
     model = Decoder(cfg).to(device)
     model.load_state_dict(ckpt["state_dict"], strict=True)
