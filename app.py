@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
 import json
 import os
 import random
+import shutil
 import threading
 import time
 from collections.abc import Callable
@@ -14,6 +16,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 import chess
+import chess.engine
 import torch
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
@@ -30,6 +33,7 @@ from chess_vocab import (
     encode_fen_prompt,
     legal_move_ids,
 )
+from mimi_search import search_position
 from model_infer import Decoder, load_checkpoint
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -44,6 +48,234 @@ class _RuntimeState:
 
 
 state = _RuntimeState()
+
+
+_STANDARD_STOCKFISH_PATHS: tuple[str, ...] = (
+    "/usr/games/stockfish",
+    "/usr/bin/stockfish",
+    "/usr/local/bin/stockfish",
+)
+
+_sf_lock = threading.Lock()
+_sf_engine: chess.engine.SimpleEngine | None = None
+_sf_engine_path: Path | None = None
+_sf_game_token: object = object()
+_sf_last_moves: list[str] | None = None
+
+_SF_LOCK_TIMEOUT_S = 10.0
+_SF_SHUTDOWN_LOCK_TIMEOUT_S = 1.0
+_SF_OP_TIMEOUT_OVERHEAD_S = 5.0
+_SF_MIN_OP_TIMEOUT_S = 2.0
+
+
+_POSIX_EXEC_CHECK = os.name == "posix"
+
+
+def _is_executable_file(path: Path) -> bool:
+    """Return True if path is an existing regular file (and executable on POSIX)."""
+    if not path.is_file():
+        return False
+    if _POSIX_EXEC_CHECK:
+        return os.access(path, os.X_OK)
+    return True
+
+
+def _find_stockfish_binary() -> Path | None:
+    """Locate a native Stockfish binary via STOCKFISH_PATH, PATH, or standard Unix paths."""
+    env_path = os.environ.get("STOCKFISH_PATH", "").strip()
+    if env_path:
+        candidate = Path(env_path)
+        if _is_executable_file(candidate):
+            return candidate
+
+    which_path = shutil.which("stockfish")
+    if which_path:
+        candidate = Path(which_path)
+        if _is_executable_file(candidate):
+            return candidate
+
+    for raw_path in _STANDARD_STOCKFISH_PATHS:
+        candidate = Path(raw_path)
+        if _is_executable_file(candidate):
+            return candidate
+
+    return None
+
+
+def _open_stockfish_engine(sf_path: Path) -> chess.engine.SimpleEngine:
+    """Open a UCI SimpleEngine subprocess for the given Stockfish binary."""
+    return chess.engine.SimpleEngine.popen_uci(str(sf_path))
+
+
+def _close_stockfish_engine_unlocked(*, force: bool = False) -> None:
+    """Close and clear the managed Stockfish engine (caller must hold _sf_lock)."""
+    global _sf_engine, _sf_engine_path, _sf_game_token, _sf_last_moves
+    engine = _sf_engine
+    _sf_engine = None
+    _sf_engine_path = None
+    _sf_game_token = object()
+    _sf_last_moves = None
+    if engine is None:
+        return
+    if force:
+        try:
+            engine.close()
+        except Exception:
+            pass
+        return
+    try:
+        engine.quit()
+    except Exception:
+        try:
+            engine.close()
+        except Exception:
+            pass
+
+
+def _close_stockfish_engine(timeout: float | None = None) -> None:
+    """Thread-safe cleanup for the managed Stockfish engine that never deadlocks shutdown."""
+    global _sf_engine, _sf_engine_path, _sf_game_token, _sf_last_moves
+    wait_s = _SF_SHUTDOWN_LOCK_TIMEOUT_S if timeout is None else timeout
+    acquired = _sf_lock.acquire(timeout=wait_s)
+    if acquired:
+        try:
+            _close_stockfish_engine_unlocked()
+        finally:
+            _sf_lock.release()
+        return
+    # Lock is held by a hung call; force-close the handle directly so shutdown never deadlocks.
+    engine = _sf_engine
+    _sf_engine = None
+    _sf_engine_path = None
+    _sf_game_token = object()
+    _sf_last_moves = None
+    if engine is not None:
+        try:
+            engine.close()
+        except Exception:
+            pass
+
+
+def _is_stockfish_engine_closed(engine: Any) -> bool:
+    """Best-effort check whether a managed Stockfish engine process has exited."""
+    if getattr(engine, "_closed", False):
+        return True
+    protocol = getattr(engine, "protocol", None)
+    if protocol is not None and getattr(protocol, "returncode", None) is not None:
+        return True
+    return False
+
+
+def _get_stockfish_engine_unlocked(sf_path: Path) -> chess.engine.SimpleEngine:
+    """Return a live managed Stockfish engine, lazily opening or reopening it."""
+    global _sf_engine, _sf_engine_path
+    if _sf_engine is not None and (
+        _sf_engine_path != sf_path or _is_stockfish_engine_closed(_sf_engine)
+    ):
+        _close_stockfish_engine_unlocked()
+    if _sf_engine is None:
+        _sf_engine = _open_stockfish_engine(sf_path)
+        _sf_engine_path = sf_path
+    return _sf_engine
+
+
+def _elo_to_skill_level(elo: int, min_skill: int = 0, max_skill: int = 20) -> int:
+    """Map a target Elo (1320..3190) to a legacy Stockfish UCI Skill Level."""
+    ratio = max(0.0, min(1.0, (int(elo) - 1320) / float(3190 - 1320)))
+    level = int(round(min_skill + ratio * (max_skill - min_skill)))
+    return max(min_skill, min(max_skill, level))
+
+
+def _build_stockfish_options(engine: Any, elo: int, max_strength: bool) -> dict[str, Any]:
+    """Build UCI options for Stockfish, respecting engine.options and falling back to Skill Level."""
+    engine_options = getattr(engine, "options", None)
+    has_options_map = engine_options is not None
+
+    def _has_opt(name: str) -> bool:
+        return (not has_options_map) or (name in engine_options)
+
+    opts: dict[str, Any] = {}
+    if _has_opt("Threads"):
+        opts["Threads"] = 1
+    if _has_opt("Hash"):
+        opts["Hash"] = 16
+
+    if max_strength:
+        if _has_opt("UCI_LimitStrength"):
+            opts["UCI_LimitStrength"] = False
+        elif has_options_map and "Skill Level" in engine_options:
+            skill_opt = engine_options["Skill Level"]
+            s_max = int(skill_opt.max) if getattr(skill_opt, "max", None) is not None else 20
+            opts["Skill Level"] = s_max
+        return opts
+
+    clamped_elo = int(elo)
+    if _has_opt("UCI_Elo"):
+        if has_options_map:
+            elo_opt = engine_options.get("UCI_Elo")
+            if elo_opt is not None:
+                opt_min = getattr(elo_opt, "min", None)
+                opt_max = getattr(elo_opt, "max", None)
+                if opt_min is not None:
+                    clamped_elo = max(int(opt_min), clamped_elo)
+                if opt_max is not None:
+                    clamped_elo = min(int(opt_max), clamped_elo)
+        if _has_opt("UCI_LimitStrength"):
+            opts["UCI_LimitStrength"] = True
+        opts["UCI_Elo"] = clamped_elo
+    elif has_options_map and "Skill Level" in engine_options:
+        skill_opt = engine_options["Skill Level"]
+        s_min = int(skill_opt.min) if getattr(skill_opt, "min", None) is not None else 0
+        s_max = int(skill_opt.max) if getattr(skill_opt, "max", None) is not None else 20
+        opts["Skill Level"] = _elo_to_skill_level(clamped_elo, s_min, s_max)
+
+    return opts
+
+
+def _run_stockfish_play_with_timeout(
+    engine: Any,
+    options: dict[str, Any],
+    board: chess.Board,
+    limit: chess.engine.Limit,
+    timeout_s: float,
+    game: object | None = None,
+) -> chess.engine.PlayResult:
+    """Run engine.configure + engine.play bounded by a hard wall-clock timeout."""
+    result_box: list[chess.engine.PlayResult] = []
+    error_box: list[BaseException] = []
+
+    def _target() -> None:
+        try:
+            if options:
+                engine.configure(options)
+            if game is not None:
+                try:
+                    res = engine.play(board, limit, game=game)
+                except TypeError:
+                    res = engine.play(board, limit)
+            else:
+                res = engine.play(board, limit)
+            result_box.append(res)
+        except BaseException as exc:  # noqa: BLE001
+            error_box.append(exc)
+
+    worker = threading.Thread(target=_target, daemon=True)
+    worker.start()
+    worker.join(timeout=timeout_s)
+    if worker.is_alive():
+        try:
+            engine.close()
+        except Exception:
+            pass
+        raise TimeoutError(f"Stockfish engine timed out after {timeout_s:.2f}s")
+    if error_box:
+        raise error_box[0]
+    if not result_box:
+        raise chess.engine.EngineError("Stockfish engine returned no result")
+    return result_box[0]
+
+
+atexit.register(_close_stockfish_engine)
 
 
 @asynccontextmanager
@@ -66,7 +298,10 @@ async def lifespan(_app: FastAPI):
             f"[mimi-chess] No model checkpoint at {state.model_path}. Running in random-legal-move demo mode.",
             flush=True,
         )
-    yield
+    try:
+        yield
+    finally:
+        _close_stockfish_engine()
 
 
 app = FastAPI(title="Mimi-Chess", lifespan=lifespan)
@@ -85,6 +320,13 @@ class MoveRequest(BaseModel):
     temp: float = Field(default=0.3, ge=0.0, le=2.0)
     depth: int = Field(default=0, ge=0, le=10)
     beam: int = Field(default=3, ge=1, le=8)
+
+
+class StockfishMoveRequest(BaseModel):
+    moves: list[str] = Field(default_factory=list)
+    elo: int = Field(default=2000, ge=1320, le=3190)
+    max_strength: bool = Field(default=False)
+    time_ms: int = Field(default=150, ge=50, le=2000)
 
 
 _PIECE_VALUES: dict[int, float] = {
@@ -177,6 +419,48 @@ _PST_BY_TYPE: tuple[tuple[int, float, tuple[float, ...]], ...] = (
 _ROOT_PRIOR_TIEBREAK_CP = 25.0
 
 
+def _encode_policy_seq(
+    board: chess.Board,
+    move_history: list[str],
+    mimi_color: str,
+) -> list[int]:
+    """Encode ``board`` / ``move_history`` into model input token IDs."""
+    assert state.model is not None
+    if state.meta.get("mode") == "fen":
+        return encode_fen_prompt(board)
+    outcome_id = WHITE_WIN_ID if mimi_color == "white" else BLACK_WIN_ID
+    move_ids = [MOVE_TO_ID[m.strip().lower()] for m in move_history]
+    max_moves = max(0, state.model.cfg.ctx - 2)
+    if len(move_ids) > max_moves:
+        move_ids = move_ids[-max_moves:]
+    return [BOS_ID, outcome_id, *move_ids]
+
+
+def _probe_routing_experts(
+    board: chess.Board,
+    move_history: list[str],
+    mimi_color: str,
+    loops: int,
+) -> list[dict[str, Any]]:
+    """Run a single lightweight routing probe for v3 skill experts."""
+    if state.model is None:
+        return []
+    has_prelude_route = hasattr(state.model, "board_embedding") and hasattr(state.model, "route")
+    has_fwd_route = hasattr(state.model, "forward_with_routing")
+    if not (has_prelude_route or has_fwd_route):
+        return []
+    seq = _encode_policy_seq(board, move_history, mimi_color)
+    ids = torch.tensor([seq], dtype=torch.long)
+    with torch.no_grad():
+        if has_prelude_route:
+            query = state.model.board_embedding(ids)
+            _, _, routing_info = state.model.route(query)
+        else:
+            probe_loops = max(1, min(int(loops), 2))
+            _, routing_info = state.model.forward_with_routing(ids, n_loops=probe_loops)
+    return routing_info[0] if routing_info else []
+
+
 def _policy_logits_with_routing(
     board: chess.Board,
     move_history: list[str],
@@ -186,15 +470,7 @@ def _policy_logits_with_routing(
     """Run Mimi's neural policy on ``board`` and return (legal_ids, legal_logits, active_experts)."""
     assert state.model is not None
     legal_ids = legal_move_ids(board)
-    if state.meta.get("mode") == "fen":
-        seq = encode_fen_prompt(board)
-    else:
-        outcome_id = WHITE_WIN_ID if mimi_color == "white" else BLACK_WIN_ID
-        move_ids = [MOVE_TO_ID[m.strip().lower()] for m in move_history]
-        max_moves = max(0, state.model.cfg.ctx - 2)
-        if len(move_ids) > max_moves:
-            move_ids = move_ids[-max_moves:]
-        seq = [BOS_ID, outcome_id, *move_ids]
+    seq = _encode_policy_seq(board, move_history, mimi_color)
     ids = torch.tensor([seq], dtype=torch.long)
     active_experts: list[dict[str, Any]] = []
     with torch.no_grad():
@@ -659,6 +935,142 @@ def _finalize_search_tree(
     return root
 
 
+def _challenge_hybrid_search(
+    board: chess.Board,
+    move_history: list[str],
+    mimi_color: str,
+    loops: int,
+    depth: int,
+    beam: int,
+    root_candidates: list[tuple[chess.Move, float]],
+    root_priors: dict[str, float] | None = None,
+    max_time_s: float = 20.0,
+    on_progress: Callable[[dict[str, Any]], None] | None = None,
+    root_active_experts: list[dict[str, Any]] | None = None,
+    cancel_event: threading.Event | None = None,
+) -> tuple[chess.Move, list[str], int, float, dict[str, Any]]:
+    """Hybrid neural-guided bitboard search for Challenge mode (depth >= 6)."""
+    t_start = time.perf_counter()
+
+    if root_priors:
+        eff_root_priors: dict[str, float] = {
+            str(uci): float(prob) for uci, prob in root_priors.items()
+        }
+    else:
+        eff_root_priors = {mv.uci(): float(prob) for mv, prob in root_candidates}
+
+    search_expert_stats: dict[tuple[str, int], dict[str, Any]] = {}
+
+    def _record_experts(entries: list[dict[str, Any]]) -> None:
+        for entry in entries:
+            name = str(entry["name"])
+            gen = int(entry.get("generation", 0))
+            gate = round(float(entry["gate"]), 4)
+            key = (name, gen)
+            existing = search_expert_stats.get(key)
+            if existing is None:
+                search_expert_stats[key] = {
+                    "expert_id": entry.get("expert_id"),
+                    "name": name,
+                    "generation": gen,
+                    "hits": 1,
+                    "max_gate": gate,
+                }
+            else:
+                existing["hits"] += 1
+                if gate > existing["max_gate"]:
+                    existing["max_gate"] = gate
+
+    if root_active_experts:
+        _record_experts(root_active_experts)
+
+    # Non-streaming calls run ZERO extra PyTorch passes; streaming runs at most one
+    # lightweight routing probe on the top non-terminal root move for live UI experts.
+    if (
+        on_progress is not None
+        and state.model is not None
+        and not (cancel_event is not None and cancel_event.is_set())
+        and (
+            (hasattr(state.model, "board_embedding") and hasattr(state.model, "route"))
+            or hasattr(state.model, "forward_with_routing")
+        )
+    ):
+        work_board = board.copy(stack=False)
+        if root_candidates:
+            candidate_moves = [
+                mv
+                for mv, _ in _augment_root_candidates(
+                    work_board, list(root_candidates), max_tactical_extras=3
+                )
+            ]
+        else:
+            candidate_moves = sorted(
+                work_board.legal_moves,
+                key=lambda mv: eff_root_priors.get(mv.uci(), 0.0),
+                reverse=True,
+            )
+
+        is_fen_mode = state.meta.get("mode") == "fen"
+        for mv in candidate_moves:
+            if cancel_event is not None and cancel_event.is_set():
+                break
+            work_board.push(mv)
+            try:
+                if not work_board.is_game_over():
+                    probe_hist = move_history if is_fen_mode else [*move_history, mv.uci()]
+                    node_experts = _probe_routing_experts(
+                        work_board, probe_hist, mimi_color, loops
+                    )
+                    _record_experts(node_experts)
+                    break
+            finally:
+                work_board.pop()
+
+    search_experts_list = [
+        dict(item)
+        for item in sorted(
+            search_expert_stats.values(),
+            key=lambda item: (-int(item["hits"]), -float(item["max_gate"]), str(item["name"])),
+        )
+    ]
+
+    elapsed_nn = time.perf_counter() - t_start
+    soft_time_s = float(os.environ.get("MIMI_CHALLENGE_SOFT_TIME_S", "3.5"))
+    hard_time_s = float(os.environ.get("MIMI_CHALLENGE_HARD_TIME_S", "5.5"))
+    hard = min(hard_time_s, max(0.25, float(max_time_s) - elapsed_nn))
+    soft = min(soft_time_s, hard * 0.78)
+
+    res = search_position(
+        board,
+        root_priors=eff_root_priors,
+        ply1_priors=None,
+        max_depth=32,
+        min_depth=min(int(depth), 6),
+        soft_time_s=soft,
+        hard_time_s=hard,
+        max_nodes=0,
+        root_prior_tiebreak_cp=10.0,
+        on_progress=on_progress,
+        root_active_experts=root_active_experts,
+        search_experts=search_experts_list,
+        cancel_event=cancel_event,
+    )
+
+    tree = _finalize_search_tree(
+        res["root_children"],
+        res["pv_uci"],
+        float(res["score_cp"]),
+        max_depth=min(int(res["depth"]), 4),
+    )
+    return (
+        res["best_move"],
+        list(res["pv"]),
+        int(res["nodes"]),
+        float(res["score_cp"]),
+        tree,
+    )
+
+
 def _neural_alphabeta(
     board: chess.Board,
     move_history: list[str],
@@ -672,8 +1084,24 @@ def _neural_alphabeta(
     on_progress: Callable[[dict[str, Any]], None] | None = None,
     root_active_experts: list[dict[str, Any]] | None = None,
     cancel_event: threading.Event | None = None,
+    root_priors: dict[str, float] | None = None,
 ) -> tuple[chess.Move, list[str], int, float, dict[str, Any]]:
     """Iterative-deepening neural-guided negamax alpha-beta with quiescence & FEN policy cache."""
+    if depth >= 6:
+        return _challenge_hybrid_search(
+            board=board,
+            move_history=move_history,
+            mimi_color=mimi_color,
+            loops=loops,
+            depth=depth,
+            beam=beam,
+            root_candidates=root_candidates,
+            root_priors=root_priors,
+            max_time_s=max_time_s,
+            on_progress=on_progress,
+            root_active_experts=root_active_experts,
+            cancel_event=cancel_event,
+        )
     nodes = [1]  # Count root node
     nn_evals = [0]
     work_board = board.copy(stack=False)
@@ -1052,6 +1480,10 @@ def search_move_for_model(
             raise ValueError("Board has no legal moves")
         if int(depth) > 0:
             raw_probs = torch.softmax(legal_logits, dim=-1).tolist()
+            root_priors = {
+                ID_TO_MOVE[tok_id]: float(p)
+                for tok_id, p in zip(legal_ids, raw_probs)
+            }
             root_cands = _select_candidates(
                 board,
                 legal_ids,
@@ -1069,6 +1501,7 @@ def search_move_for_model(
                 root_candidates=root_cands,
                 max_nodes=max_nodes,
                 max_time_s=max_time_s,
+                root_priors=root_priors,
             )
         else:
             best_idx = int(torch.argmax(legal_logits).item())
@@ -1167,6 +1600,7 @@ async def health():
         "config": state.model.cfg.dict() if state.model is not None else None,
         "meta": state.meta if state.model is not None else None,
         "brain": brain,
+        "stockfish_available": _find_stockfish_binary() is not None,
     }
 
 
@@ -1243,6 +1677,10 @@ def make_move(req: MoveRequest):
 
         if req.depth > 0:
             raw_probs = torch.softmax(legal_logits, dim=-1).tolist()
+            root_priors = {
+                ID_TO_MOVE[tok_id]: float(p)
+                for tok_id, p in zip(legal_ids, raw_probs)
+            }
             root_cands = _select_candidates(
                 board,
                 legal_ids,
@@ -1258,6 +1696,7 @@ def make_move(req: MoveRequest):
                 depth=req.depth,
                 beam=req.beam,
                 root_candidates=root_cands,
+                root_priors=root_priors,
             )
             chosen_uci = best_mv.uci()
             eval_cp = round(float(score_cp), 1)
@@ -1409,6 +1848,10 @@ async def make_move_stream(req: MoveRequest, request: Request):
 
                 if req.depth > 0:
                     raw_probs = torch.softmax(legal_logits, dim=-1).tolist()
+                    root_priors = {
+                        ID_TO_MOVE[tok_id]: float(p)
+                        for tok_id, p in zip(w_legal_ids, raw_probs)
+                    }
                     root_cands = _select_candidates(
                         board,
                         w_legal_ids,
@@ -1459,6 +1902,7 @@ async def make_move_stream(req: MoveRequest, request: Request):
                         on_progress=_on_progress,
                         root_active_experts=active_experts,
                         cancel_event=cancel_event,
+                        root_priors=root_priors,
                     )
                     chosen_uci = best_mv.uci()
                     eval_cp = round(float(score_cp), 1) if score_cp > -1e8 else None
@@ -1600,3 +2044,129 @@ async def make_move_stream(req: MoveRequest, request: Request):
         media_type="text/event-stream",
         headers=sse_headers,
     )
+
+
+@app.post("/api/stockfish/move")
+def stockfish_move(req: StockfishMoveRequest):
+    global _sf_game_token, _sf_last_moves
+
+    board, san_history = _replay_board(req.moves)
+    status, winner = _game_status(board)
+    if status != "ongoing":
+        return {
+            "uci": None,
+            "san": None,
+            "fen": board.fen(),
+            "status": status,
+            "winner": winner,
+            "in_check": board.is_check(),
+            "turn": "white" if board.turn == chess.WHITE else "black",
+            "ms": 0.0,
+            "elo": req.elo,
+            "max_strength": req.max_strength,
+            "legal_moves": [],
+            "san_history": san_history,
+            "engine": "native_stockfish",
+        }
+
+    sf_path = _find_stockfish_binary()
+    if sf_path is None:
+        raise HTTPException(
+            status_code=503,
+            detail="Native Stockfish binary not configured on server",
+        )
+
+    t0 = time.perf_counter()
+    limit = chess.engine.Limit(time=req.time_ms / 1000.0)
+    op_timeout_s = max(_SF_MIN_OP_TIMEOUT_S, (req.time_ms / 1000.0) + _SF_OP_TIMEOUT_OVERHEAD_S)
+    lock_timeout_s = max(_SF_LOCK_TIMEOUT_S, op_timeout_s)
+    play_result: chess.engine.PlayResult | None = None
+    configured_elo = int(req.elo)
+
+    if not _sf_lock.acquire(timeout=lock_timeout_s):
+        raise HTTPException(
+            status_code=503,
+            detail="Stockfish engine is busy",
+        )
+
+    try:
+        is_continuation = (
+            _sf_last_moves is not None
+            and len(req.moves) >= len(_sf_last_moves)
+            and req.moves[: len(_sf_last_moves)] == _sf_last_moves
+            and len(req.moves) > 0
+        )
+        if not is_continuation:
+            _sf_game_token = object()
+        game_token = _sf_game_token
+
+        for attempt in range(2):
+            try:
+                engine = _get_stockfish_engine_unlocked(sf_path)
+            except (chess.engine.EngineError, OSError, EOFError) as exc:
+                _close_stockfish_engine_unlocked()
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"Failed to start Stockfish engine: {exc}",
+                ) from exc
+            try:
+                options = _build_stockfish_options(engine, req.elo, req.max_strength)
+                configured_elo = int(options["UCI_Elo"]) if "UCI_Elo" in options else int(req.elo)
+                play_result = _run_stockfish_play_with_timeout(
+                    engine,
+                    options,
+                    board,
+                    limit,
+                    timeout_s=op_timeout_s,
+                    game=game_token,
+                )
+                break
+            except TimeoutError as exc:
+                _close_stockfish_engine_unlocked(force=True)
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"Stockfish engine timed out: {exc}",
+                ) from exc
+            except (chess.engine.EngineError, OSError, EOFError) as exc:
+                _close_stockfish_engine_unlocked()
+                if attempt == 0:
+                    continue
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"Stockfish engine error: {exc}",
+                ) from exc
+
+        chosen_move = play_result.move if play_result is not None else None
+        if chosen_move is None or chosen_move not in board.legal_moves:
+            _close_stockfish_engine_unlocked()
+            raise HTTPException(
+                status_code=503,
+                detail="Stockfish engine returned no legal move",
+            )
+
+        _sf_last_moves = [*req.moves, chosen_move.uci()]
+    finally:
+        _sf_lock.release()
+
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    chosen_uci = chosen_move.uci()
+    chosen_san = board.san(chosen_move)
+    board.push(chosen_move)
+    san_history.append(chosen_san)
+    final_status, final_winner = _game_status(board)
+
+    return {
+        "uci": chosen_uci,
+        "san": chosen_san,
+        "fen": board.fen(),
+        "status": final_status,
+        "winner": final_winner,
+        "in_check": board.is_check(),
+        "turn": "white" if board.turn == chess.WHITE else "black",
+        "ms": round(elapsed_ms, 2),
+        "elo": configured_elo,
+        "max_strength": req.max_strength,
+        "legal_moves": _serialize_legal_moves(board),
+        "san_history": san_history,
+        "engine": "native_stockfish",
+    }

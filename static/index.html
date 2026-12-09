@@ -802,13 +802,17 @@
 
     .card.is-locked .segmented-2 button,
     .card.is-locked .style-grid button,
+    .card.is-locked .sf-elo-grid button,
+    .card.is-locked .sf-pace-group button,
     .card.is-locked input[type="range"] {
       opacity: 0.58;
       cursor: not-allowed;
     }
 
     .card.is-locked .segmented-2 button.active,
-    .card.is-locked .style-grid button.active {
+    .card.is-locked .style-grid button.active,
+    .card.is-locked .sf-elo-grid button.active,
+    .card.is-locked .sf-pace-group button.active {
       opacity: 0.85;
     }
 
@@ -908,6 +912,202 @@
       border-right: 2px solid var(--butter-bevel-dark);
       border-bottom: 2px solid var(--butter-bevel-dark);
       color: var(--butter-text);
+    }
+
+    .mode-switcher {
+      margin-bottom: 10px;
+    }
+
+    .mode-switcher button {
+      font-size: 0.77rem;
+      padding: 7px 6px;
+    }
+
+    .mode-switcher button.active {
+      background: var(--accent);
+      border-top: 2px solid var(--accent-bevel-light);
+      border-left: 2px solid var(--accent-bevel-light);
+      border-right: 2px solid var(--accent-bevel-dark);
+      border-bottom: 2px solid var(--accent-bevel-dark);
+      color: var(--accent-text);
+    }
+
+    .sf-opponent-panel {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .sf-opponent-panel.open {
+      display: flex;
+    }
+
+    .sf-panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-display);
+      font-size: 0.82rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .sf-elo-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 4px;
+      padding: 5px;
+      background: var(--panel-2);
+      border-top: 2px solid var(--inset-dark);
+      border-left: 2px solid var(--inset-dark);
+      border-right: 2px solid var(--inset-light);
+      border-bottom: 2px solid var(--inset-light);
+      border-radius: 4px;
+    }
+
+    .sf-elo-btn {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 5px 2px;
+      text-align: center;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 3px;
+      color: var(--muted);
+    }
+
+    .sf-elo-btn:hover:not(:disabled):not(.active) {
+      background: rgba(247, 241, 255, 0.06);
+      color: var(--text);
+    }
+
+    .sf-elo-btn.active {
+      background: var(--butter);
+      border-top: 1px solid var(--butter-bevel-light);
+      border-left: 1px solid var(--butter-bevel-light);
+      border-right: 1px solid var(--butter-bevel-dark);
+      border-bottom: 1px solid var(--butter-bevel-dark);
+      color: var(--butter-text);
+    }
+
+    .sf-pace-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .sf-pace-label {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 0.76rem;
+      font-weight: 600;
+      color: var(--muted);
+    }
+
+    .sf-pace-group {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 4px;
+      padding: 4px;
+      background: var(--panel-2);
+      border-top: 2px solid var(--inset-dark);
+      border-left: 2px solid var(--inset-dark);
+      border-right: 2px solid var(--inset-light);
+      border-bottom: 2px solid var(--inset-light);
+      border-radius: 4px;
+    }
+
+    .sf-pace-btn {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      font-weight: 700;
+      padding: 5px 4px;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: 3px;
+      color: var(--muted);
+    }
+
+    .sf-pace-btn:hover:not(:disabled):not(.active) {
+      background: rgba(247, 241, 255, 0.06);
+      color: var(--text);
+    }
+
+    .sf-pace-btn.active {
+      background: var(--panel);
+      border-top: 1px solid var(--bevel-light);
+      border-left: 1px solid var(--bevel-light);
+      border-right: 1px solid var(--bevel-dark);
+      border-bottom: 1px solid var(--bevel-dark);
+      color: var(--butter);
+    }
+
+    .sf-engine-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      font-weight: 600;
+      color: var(--muted);
+      background: var(--panel-2);
+      border-top: 1px solid var(--inset-dark);
+      border-left: 1px solid var(--inset-dark);
+      border-right: 1px solid var(--inset-light);
+      border-bottom: 1px solid var(--inset-light);
+      border-radius: 4px;
+      padding: 5px 8px;
+    }
+
+    .sf-engine-badge.native {
+      color: var(--good);
+    }
+
+    .sf-engine-badge.browser {
+      color: var(--butter);
+    }
+
+    .sf-engine-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      flex-shrink: 0;
+    }
+
+    .arena-matchup-badge {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      font-weight: 700;
+      color: var(--butter);
+      background: var(--butter-soft);
+      border: 1px solid var(--butter);
+      border-radius: 4px;
+      padding: 1px 6px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 240px;
+    }
+
+    .arena-matchup-badge.is-hidden,
+    .controls-bar button.is-hidden {
+      display: none;
+    }
+
+    .board.is-spectator .sq {
+      cursor: default;
+    }
+
+    .board.is-spectator .sq:hover .piece {
+      transform: none;
     }
 
     .style-grid {
@@ -2059,6 +2259,7 @@
           <div class="mimi-name-row">
             <span class="mimi-name">
               Mimi
+              <span class="arena-matchup-badge is-hidden" id="arenaMatchupBadge">Mimi (Smart) vs Stockfish (2200)</span>
               <span class="mimi-ms" id="mimiMs">-- ms</span>
             </span>
             <span class="turn-tag" id="turnTag">Your turn</span>
@@ -2081,6 +2282,8 @@
           <button class="primary" id="newGameBtn" type="button">New Game</button>
           <button id="undoBtn" type="button" disabled>Undo</button>
           <button id="resignBtn" class="danger-btn" type="button" disabled>Resign</button>
+          <button id="arenaPauseBtn" class="is-hidden" type="button" disabled>Pause</button>
+          <button id="arenaStopBtn" class="danger-btn is-hidden" type="button" disabled>Stop Match</button>
           <button id="flipBtn" type="button">Flip Board</button>
           <button id="copyPgnBtn" type="button">Copy PGN</button>
           <button id="candArrowsBtn" class="active" type="button">Move Arrow: On</button>
@@ -2093,6 +2296,11 @@
         <div class="card-title">
           <span>Match Setup</span>
           <span class="setup-status-badge" id="setupStatusBadge">Choose &amp; Start</span>
+        </div>
+
+        <div class="segmented-2 mode-switcher" role="tablist" aria-label="Match mode">
+          <button id="modeHumanBtn" class="active" type="button" role="tab" aria-selected="true">You vs Mimi</button>
+          <button id="modeArenaBtn" type="button" role="tab" aria-selected="false">Mimi vs Stockfish</button>
         </div>
 
         <div class="segmented-2">
@@ -2109,7 +2317,7 @@
           <button class="style-btn" data-style="casual" type="button"><span class="style-left"><span class="rpg-cursor" aria-hidden="true">▸</span><span class="style-name">Casual</span></span><span class="elo-badge">~1150</span></button>
           <button class="style-btn active" data-style="smart" type="button"><span class="style-left"><span class="rpg-cursor" aria-hidden="true">▸</span><span class="style-name">Smart</span></span><span class="elo-badge">~1550</span></button>
           <button class="style-btn" data-style="deep" type="button"><span class="style-left"><span class="rpg-cursor" aria-hidden="true">▸</span><span class="style-name">Deep Think</span></span><span class="elo-badge">~1950</span></button>
-          <button class="style-btn" data-style="challenge" type="button"><span class="style-left"><span class="rpg-cursor" aria-hidden="true">▸</span><span class="style-name">Challenge</span></span><span class="elo-badge">~2150+</span></button>
+          <button class="style-btn" data-style="challenge" type="button"><span class="style-left"><span class="rpg-cursor" aria-hidden="true">▸</span><span class="style-name">Challenge</span></span><span class="elo-badge">~2890</span></button>
           <button class="style-btn style-custom" data-style="custom" type="button"><span class="style-left"><span class="rpg-cursor" aria-hidden="true">▸</span><span class="style-name">Custom</span></span><span class="elo-badge">Tune</span></button>
         </div>
         <div class="style-desc" id="styleDesc">Balanced and thoughtful — looks 2 moves ahead.</div>
@@ -2149,6 +2357,43 @@
             </div>
             <input type="range" id="beamSlider" min="1" max="8" step="1" value="3" />
             <div class="slider-sub">How many top moves Mimi explores at each turn (higher = spots trickier lines, slower)</div>
+          </div>
+        </div>
+
+        <div class="sf-opponent-panel" id="sfOpponentPanel" aria-label="Stockfish opponent settings">
+          <div class="sf-panel-head">
+            <span>Stockfish Elo</span>
+            <span class="card-title-sub" id="sfEloSummary">Elo 2200</span>
+          </div>
+
+          <div class="sf-elo-grid" role="group" aria-label="Stockfish Elo presets">
+            <button class="sf-elo-btn" data-sf-elo="1350" type="button">1350</button>
+            <button class="sf-elo-btn" data-sf-elo="1600" type="button">1600</button>
+            <button class="sf-elo-btn" data-sf-elo="1800" type="button">1800</button>
+            <button class="sf-elo-btn" data-sf-elo="2000" type="button">2000</button>
+            <button class="sf-elo-btn active" data-sf-elo="2200" type="button">2200</button>
+            <button class="sf-elo-btn" data-sf-elo="2400" type="button">2400</button>
+            <button class="sf-elo-btn" data-sf-elo="2600" type="button">2600</button>
+            <button class="sf-elo-btn" data-sf-elo="2800" type="button">2800</button>
+            <button class="sf-elo-btn" data-sf-elo="3000" type="button">3000</button>
+            <button class="sf-elo-btn" data-sf-elo="max" type="button">Max</button>
+          </div>
+
+          <div class="sf-pace-row">
+            <div class="sf-pace-label">
+              <span>Match Pacing</span>
+              <span id="sfPaceSummary">Normal 0.6s</span>
+            </div>
+            <div class="sf-pace-group" role="group" aria-label="Spectator pacing">
+              <button class="sf-pace-btn" data-arena-pace="200" type="button">Fast 0.2s</button>
+              <button class="sf-pace-btn active" data-arena-pace="600" type="button">Normal 0.6s</button>
+              <button class="sf-pace-btn" data-arena-pace="1200" type="button">Relaxed 1.2s</button>
+            </div>
+          </div>
+
+          <div class="sf-engine-badge browser" id="sfEngineBadge" aria-live="polite">
+            <span class="sf-engine-dot" aria-hidden="true"></span>
+            <span id="sfEngineLabel">Engine: Browser Stockfish.js</span>
           </div>
         </div>
 
@@ -2365,7 +2610,7 @@
         loops: 4,
         depth: 6,
         beam: 5,
-        desc: "Maximum strength — 6-ply lookahead across top 5 candidate moves.",
+        desc: "Maximum strength — deep NNUE alpha-beta search (~2890 Elo).",
       },
       custom: {
         label: "Custom",
@@ -2385,9 +2630,20 @@
     };
 
     const STORAGE_ARROWS_KEY = "mimi-chess-candidate-arrows";
+    const SF_ELO_PRESETS = [1350, 1600, 1800, 2000, 2200, 2400, 2600, 2800, 3000, "max"];
+    const ARENA_PACE_LABELS = {
+      200: "Fast 0.2s",
+      600: "Normal 0.6s",
+      1200: "Relaxed 1.2s",
+    };
+    const SF_CDN_URLS = [
+      "https://cdn.jsdelivr.net/npm/stockfish.js@10.0.2/stockfish.js",
+      "https://unpkg.com/stockfish.js@10.0.2/stockfish.js",
+    ];
 
     const state = {
       gamePhase: "setup", // "setup" | "playing" | "ended"
+      matchMode: "human", // "human" | "arena"
       moves: [],
       sanHistory: [],
       fen: "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
@@ -2397,6 +2653,21 @@
       inCheck: false,
       legalMoves: [],
       humanColor: "white",
+      arenaMimiColor: "white",
+      sfElo: 2200,
+      sfMaxStrength: false,
+      sfConfiguredElo: null,
+      arenaPaceMs: 600,
+      stockfishAvailable: false,
+      sfRuntimeEngine: "browser", // "native" | "browser"
+      arenaPaused: false,
+      arenaStopped: false,
+      arenaRunId: 0,
+      arenaPauseResolver: null,
+      arenaDelayTimerId: null,
+      arenaDelayResolver: null,
+      sfAbortController: null,
+      activeThinkingSide: "mimi", // "mimi" | "stockfish"
       flipped: false,
       selectedSq: null,
       lastMove: null,
@@ -2446,6 +2717,14 @@
 
     const matchSetupCard = document.getElementById("matchSetupCard");
     const setupStatusBadge = document.getElementById("setupStatusBadge");
+    const modeHumanBtn = document.getElementById("modeHumanBtn");
+    const modeArenaBtn = document.getElementById("modeArenaBtn");
+    const sfOpponentPanel = document.getElementById("sfOpponentPanel");
+    const sfEloSummary = document.getElementById("sfEloSummary");
+    const sfPaceSummary = document.getElementById("sfPaceSummary");
+    const sfEngineBadge = document.getElementById("sfEngineBadge");
+    const sfEngineLabel = document.getElementById("sfEngineLabel");
+    const arenaMatchupBadge = document.getElementById("arenaMatchupBadge");
     const startGameBtn = document.getElementById("startGameBtn");
     const playWhiteBtn = document.getElementById("playWhiteBtn");
     const playBlackBtn = document.getElementById("playBlackBtn");
@@ -2473,6 +2752,8 @@
     const candArrowsBtn = document.getElementById("candArrowsBtn");
     const undoBtn = document.getElementById("undoBtn");
     const resignBtn = document.getElementById("resignBtn");
+    const arenaPauseBtn = document.getElementById("arenaPauseBtn");
+    const arenaStopBtn = document.getElementById("arenaStopBtn");
     const copyPgnBtn = document.getElementById("copyPgnBtn");
 
     const movesLog = document.getElementById("movesLog");
@@ -2527,8 +2808,103 @@
       mimiAvatar.textContent = AVATARS[moodKey] || AVATARS.idle;
     }
 
+    function getMimiColor() {
+      if (state.matchMode === "arena") {
+        return state.arenaMimiColor;
+      }
+      return state.humanColor === "white" ? "black" : "white";
+    }
+
+    function getTierLabel() {
+      const preset = PRESETS[state.style] || PRESETS.smart;
+      return preset.label || "Smart";
+    }
+
+    function isBrowserSfEngine() {
+      return !(state.stockfishAvailable && state.sfRuntimeEngine === "native");
+    }
+
+    function getEffectiveSfElo() {
+      if (state.sfMaxStrength) return null;
+      if (isBrowserSfEngine()) {
+        return Math.max(browserSf.minElo, Math.min(browserSf.maxElo, Number(state.sfElo) || 2200));
+      }
+      return typeof state.sfConfiguredElo === "number" ? state.sfConfiguredElo : state.sfElo;
+    }
+
+    function getSfEloLabel() {
+      if (state.sfMaxStrength) return "Max";
+      const eff = getEffectiveSfElo();
+      if (eff !== null && eff !== state.sfElo) {
+        return `${eff} (cap)`;
+      }
+      return String(state.sfElo);
+    }
+
+    function getArenaMatchupLabel() {
+      return `Mimi (${getTierLabel()}) vs Stockfish (${getSfEloLabel()})`;
+    }
+
+    function updateSfEngineBadge() {
+      const isNative = !isBrowserSfEngine();
+      sfEngineBadge.classList.toggle("native", isNative);
+      sfEngineBadge.classList.toggle("browser", !isNative);
+      sfEngineLabel.textContent = isNative
+        ? "Engine: Native Stockfish"
+        : "Engine: Browser Stockfish.js";
+    }
+
+    function updateModeSetupUI() {
+      const isArena = state.matchMode === "arena";
+      modeHumanBtn.classList.toggle("active", !isArena);
+      modeArenaBtn.classList.toggle("active", isArena);
+      modeHumanBtn.setAttribute("aria-selected", String(!isArena));
+      modeArenaBtn.setAttribute("aria-selected", String(isArena));
+
+      sfOpponentPanel.classList.toggle("open", isArena);
+      arenaMatchupBadge.classList.toggle("is-hidden", !isArena);
+      arenaMatchupBadge.textContent = getArenaMatchupLabel();
+
+      if (isArena) {
+        playWhiteBtn.textContent = "Mimi: White";
+        playBlackBtn.textContent = "Mimi: Black";
+        playWhiteBtn.classList.toggle("active", state.arenaMimiColor === "white");
+        playBlackBtn.classList.toggle("active", state.arenaMimiColor === "black");
+        sideSummary.textContent = `Mimi: ${state.arenaMimiColor === "white" ? "White" : "Black"} · SF: ${getSfEloLabel()}`;
+      } else {
+        playWhiteBtn.textContent = "Play White";
+        playBlackBtn.textContent = "Play Black";
+        playWhiteBtn.classList.toggle("active", state.humanColor === "white");
+        playBlackBtn.classList.toggle("active", state.humanColor === "black");
+        sideSummary.textContent = state.humanColor === "white" ? "You: White" : "You: Black";
+      }
+
+      if (state.sfMaxStrength) {
+        sfEloSummary.textContent = "Max Strength";
+      } else {
+        const effElo = getEffectiveSfElo();
+        if (effElo !== null && effElo !== state.sfElo) {
+          sfEloSummary.textContent = isBrowserSfEngine()
+            ? `Elo ${effElo} (browser cap)`
+            : `Elo ${effElo} (cap)`;
+        } else {
+          sfEloSummary.textContent = `Elo ${state.sfElo}`;
+        }
+      }
+      sfPaceSummary.textContent = ARENA_PACE_LABELS[state.arenaPaceMs] || "Normal 0.6s";
+
+      const selectedEloKey = state.sfMaxStrength ? "max" : String(state.sfElo);
+      document.querySelectorAll("[data-sf-elo]").forEach((btn) => {
+        btn.classList.toggle("active", btn.getAttribute("data-sf-elo") === selectedEloKey);
+      });
+      document.querySelectorAll("[data-arena-pace]").forEach((btn) => {
+        btn.classList.toggle("active", Number(btn.getAttribute("data-arena-pace")) === state.arenaPaceMs);
+      });
+      updateSfEngineBadge();
+    }
+
     function openResignModal() {
-      if (state.gamePhase !== "playing") return;
+      if (state.matchMode === "arena" || state.gamePhase !== "playing") return;
       resignOverlay.classList.add("open");
       resignCancelBtn.focus();
     }
@@ -2561,18 +2937,29 @@
     }
 
     function renderTurnTag() {
+      const isArena = state.matchMode === "arena";
       if (state.gamePhase === "setup") {
         turnTag.className = "turn-tag";
         turnTag.textContent = "Match Setup";
         return;
       }
 
+      if (isArena && state.status === "ongoing" && state.arenaPaused && !state.busy) {
+        turnTag.className = "turn-tag";
+        turnTag.textContent = "Paused";
+        return;
+      }
+
       if (state.status === "ongoing" && state.busy) {
-        if (!turnTag.classList.contains("thinking")) {
+        const thinkLabel = isArena
+          ? (state.activeThinkingSide === "stockfish" ? "Stockfish thinking…" : "Mimi thinking…")
+          : "Thinking…";
+        const labelEl = turnTag.querySelector(".thinking-label");
+        if (!turnTag.classList.contains("thinking") || !labelEl || labelEl.textContent !== thinkLabel) {
           turnTag.className = "turn-tag thinking";
           turnTag.innerHTML =
             `<span class="thinking-dots" aria-hidden="true"><span></span><span></span><span></span></span>` +
-            `<span>Thinking…</span>` +
+            `<span class="thinking-label">${escapeHtml(thinkLabel)}</span>` +
             `<span class="thinking-timer">${formatThinkingElapsed()}</span>`;
         } else {
           updateThinkingElapsed();
@@ -2581,6 +2968,29 @@
       }
 
       turnTag.className = "turn-tag";
+      if (isArena) {
+        const mimiColor = getMimiColor();
+        if (state.status === "ongoing") {
+          if (state.inCheck) {
+            turnTag.textContent = state.turn === mimiColor ? "Mimi in check!" : "Stockfish in check!";
+            turnTag.classList.add("check");
+          } else if (state.turn === mimiColor) {
+            turnTag.textContent = "Mimi's turn";
+            turnTag.classList.add("your-turn");
+          } else {
+            turnTag.textContent = "Stockfish's turn";
+          }
+        } else if (state.status === "stopped") {
+          turnTag.textContent = "Match stopped";
+        } else if (state.status === "checkmate") {
+          turnTag.textContent = state.winner === mimiColor ? "Mimi wins!" : "Stockfish wins";
+          turnTag.classList.add("check");
+        } else {
+          turnTag.textContent = "Draw";
+        }
+        return;
+      }
+
       if (state.status === "ongoing") {
         if (state.inCheck) {
           turnTag.textContent = state.turn === state.humanColor ? "Your turn · Check!" : "Mimi in check";
@@ -2605,9 +3015,9 @@
     function setThinkingUI(active) {
       state.thinking = active;
       boardCard.classList.toggle("thinking", active);
-      thoughtTreeCard.classList.toggle("searching", active);
+      thoughtTreeCard.classList.toggle("searching", active && state.activeThinkingSide === "mimi");
       mimiBar.classList.toggle("thinking", active || state.mimiMood === "thinking");
-      hoodThinkingPill.classList.toggle("active", active);
+      hoodThinkingPill.classList.toggle("active", active && state.activeThinkingSide === "mimi");
 
       if (active) {
         if (state.thinkingTimerId !== null) {
@@ -2630,22 +3040,34 @@
       const isSetup = state.gamePhase === "setup";
       const isPlaying = state.gamePhase === "playing";
       const isEnded = state.gamePhase === "ended";
-      const preset = PRESETS[state.style] || PRESETS.smart;
-      const styleLabel = preset.label || "Smart";
+      const isArena = state.matchMode === "arena";
+      const styleLabel = getTierLabel();
 
       matchSetupCard.classList.toggle("is-locked", !isSetup);
       setupStatusBadge.classList.toggle("locked", !isSetup);
       if (isSetup) {
         setupStatusBadge.textContent = "Choose & Start";
       } else if (isPlaying) {
-        setupStatusBadge.textContent = `Locked · ${styleLabel}`;
+        setupStatusBadge.textContent = isArena
+          ? `Arena · ${styleLabel} vs SF ${getSfEloLabel()}`
+          : `Locked · ${styleLabel}`;
+      } else if (state.status === "stopped") {
+        setupStatusBadge.textContent = "Stopped";
       } else {
         setupStatusBadge.textContent = "Finished";
       }
 
+      modeHumanBtn.disabled = !isSetup;
+      modeArenaBtn.disabled = !isSetup;
       playWhiteBtn.disabled = !isSetup;
       playBlackBtn.disabled = !isSetup;
       document.querySelectorAll("[data-style]").forEach((btn) => {
+        btn.disabled = !isSetup;
+      });
+      document.querySelectorAll("[data-sf-elo]").forEach((btn) => {
+        btn.disabled = !isSetup;
+      });
+      document.querySelectorAll("[data-arena-pace]").forEach((btn) => {
         btn.disabled = !isSetup;
       });
       tempSlider.disabled = !isSetup;
@@ -2654,11 +3076,11 @@
       beamSlider.disabled = !isSetup;
 
       if (isSetup) {
-        startGameBtn.textContent = "Start Game";
+        startGameBtn.textContent = isArena ? "Start Watch Match" : "Start Game";
         startGameBtn.classList.remove("is-hidden");
         startGameBtn.disabled = false;
       } else if (isEnded) {
-        startGameBtn.textContent = "Play Again";
+        startGameBtn.textContent = isArena ? "New Watch Match" : "Play Again";
         startGameBtn.classList.remove("is-hidden");
         startGameBtn.disabled = false;
       } else {
@@ -2666,13 +3088,25 @@
         startGameBtn.disabled = true;
       }
 
-      resignBtn.disabled = !isPlaying;
+      undoBtn.classList.toggle("is-hidden", isArena);
+      resignBtn.classList.toggle("is-hidden", isArena);
+      arenaPauseBtn.classList.toggle("is-hidden", !isArena);
+      arenaStopBtn.classList.toggle("is-hidden", !isArena);
 
-      const canUndo = isPlaying && !state.busy && (
+      resignBtn.disabled = isArena || !isPlaying;
+      arenaPauseBtn.disabled = !isArena || !isPlaying;
+      arenaPauseBtn.textContent = state.arenaPaused ? "Resume" : "Pause";
+      arenaPauseBtn.classList.toggle("active", isArena && isPlaying && state.arenaPaused);
+      arenaStopBtn.disabled = !isArena || !isPlaying;
+
+      const canUndo = !isArena && isPlaying && !state.busy && (
         (state.humanColor === "white" && state.moves.length >= 1) ||
         (state.humanColor === "black" && state.moves.length >= 2)
       );
       undoBtn.disabled = !canUndo;
+
+      boardEl.classList.toggle("is-spectator", isArena && isPlaying);
+      arenaMatchupBadge.textContent = getArenaMatchupLabel();
       renderTurnTag();
     }
 
@@ -2720,6 +3154,7 @@
         beamSlider.value = String(state.beam);
       }
       updateParamsDisplay();
+      arenaMatchupBadge.textContent = getArenaMatchupLabel();
     }
 
     function parseFenBoard(fen) {
@@ -3598,6 +4033,21 @@
 
     function reactToGameOver() {
       closeResignModal();
+      if (state.matchMode === "arena") {
+        const mimiColor = getMimiColor();
+        const sfLabel = getSfEloLabel();
+        if (state.status === "checkmate") {
+          if (state.winner === mimiColor) {
+            setMimiReaction("win", `Checkmate! Took down Stockfish (${sfLabel})! Hehe, crank the Elo higher next round? (๑•̀ㅂ•́)و`);
+          } else {
+            setMimiReaction("lose", `Gah, Stockfish (${sfLabel}) got me this time! Rematch — I'll calculate even sharper! ( >д<)`);
+          }
+        } else {
+          const reason = state.status.replaceAll("_", " ");
+          setMimiReaction("draw", `Draw against Stockfish (${sfLabel}) (${reason})! Holding my ground — let's run it back! ( ˙꒳​˙ )`);
+        }
+        return;
+      }
       if (state.status === "checkmate") {
         if (state.winner === state.humanColor) {
           setMimiReaction("lose", "Checkmate! You got me — well played! Want a rematch?");
@@ -3633,6 +4083,19 @@
       }
       const san = data.san || data.uci || "";
       const msText = typeof data.ms === "number" ? `${Math.round(data.ms)} ms` : "";
+      if (state.matchMode === "arena") {
+        const msPart = msText ? ` (${msText})` : "";
+        if (data.in_check) {
+          setMimiReaction("check", `Mimi plays ${san} — check on Stockfish! Let's see how it answers~ ( •̀ω•́ )`);
+        } else if (san.includes("=")) {
+          setMimiReaction("happy", `Promotion with ${san}! Turning up the heat on Stockfish! (✧ω✧)`);
+        } else if (san.includes("x")) {
+          setMimiReaction("happy", `Snatched it with ${san}${msPart}! Over to Stockfish.`);
+        } else {
+          setMimiReaction("idle", `Mimi plays ${san}${msPart}. Stockfish's turn!`);
+        }
+        return;
+      }
       if (data.in_check) {
         setMimiReaction("check", `I'll play ${san} — check! Watch your king.`);
       } else if (san.includes("=")) {
@@ -3645,6 +4108,22 @@
         setMimiReaction("idle", `Quick ${san} in ${msText}. Your move!`);
       } else {
         setMimiReaction("idle", `I'll go with ${san}. Over to you!`);
+      }
+    }
+
+    function reactToStockfishMove(san, ms) {
+      if (state.status !== "ongoing") {
+        reactToGameOver();
+        return;
+      }
+      const sfLabel = getSfEloLabel();
+      const msPart = typeof ms === "number" && Number.isFinite(ms) ? ` (${Math.round(ms)} ms)` : "";
+      if (state.inCheck) {
+        setMimiReaction("check", `Whoa, Stockfish (${sfLabel}) played ${san}${msPart} — check! Finding a reply...`);
+      } else if (san && san.includes("x")) {
+        setMimiReaction("idle", `Stockfish (${sfLabel}) captured with ${san}${msPart}. Mimi's turn!`);
+      } else {
+        setMimiReaction("idle", `Stockfish (${sfLabel}) played ${san}${msPart}. Mimi's turn!`);
       }
     }
 
@@ -3826,11 +4305,13 @@
     }
 
     async function requestMimiMove() {
-      if (state.status !== "ongoing" || state.turn === state.humanColor) return;
+      const mimiColor = getMimiColor();
+      if (state.status !== "ongoing" || state.turn !== mimiColor) return false;
       abortActiveMoveRequest();
       const seq = ++state.requestSeq;
       const controller = new AbortController();
       state.moveAbortController = controller;
+      state.activeThinkingSide = "mimi";
       state.busy = true;
       clearLiveThinkingState();
       setThinkingUI(true);
@@ -3841,8 +4322,8 @@
         undoBtn.disabled = true;
       }
       let mimiMovedUci = null;
+      let succeeded = false;
       try {
-        const mimiColor = state.humanColor === "white" ? "black" : "white";
         const payload = {
           moves: state.moves,
           mimi_color: mimiColor,
@@ -3968,12 +4449,14 @@
         });
 
         reactToMimiMove(data);
+        succeeded = true;
       } catch (err) {
-        if (err && err.name === "AbortError") return;
+        if (err && err.name === "AbortError") return false;
         if (seq === state.requestSeq) {
           clearLiveThinkingState();
           setMimiReaction("check", "Oops, I lost connection for a second. Try again?");
         }
+        return false;
       } finally {
         if (state.moveAbortController === controller) {
           state.moveAbortController = null;
@@ -3986,13 +4469,633 @@
           renderMovesLog();
         }
       }
+      return succeeded;
+    }
+
+    // =========================================================================
+    // Mimi vs Stockfish Spectator Arena (Native Backend + Browser Stockfish.js)
+    // =========================================================================
+    const browserSf = {
+      worker: null,
+      blobUrl: null,
+      readyPromise: null,
+      listeners: new Set(),
+      pendingCancel: null,
+      supportsUciElo: false,
+      minElo: 1350,
+      maxElo: 2850,
+      needsNewGame: true,
+      commandInFlight: false,
+    };
+
+    function eloToSkillLevel(elo) {
+      const clamped = Math.max(1350, Math.min(3000, Number(elo) || 2200));
+      return Math.max(0, Math.min(20, Math.round(((clamped - 1350) / (3000 - 1350)) * 20)));
+    }
+
+    function disposeBrowserStockfishWorker() {
+      if (browserSf.pendingCancel) {
+        const cancelFn = browserSf.pendingCancel;
+        browserSf.pendingCancel = null;
+        cancelFn();
+      }
+      browserSf.listeners.clear();
+      if (browserSf.worker) {
+        try {
+          browserSf.worker.postMessage("stop");
+        } catch {
+          // Ignore worker stop errors
+        }
+        try {
+          browserSf.worker.terminate();
+        } catch {
+          // Ignore terminate errors
+        }
+        browserSf.worker = null;
+      }
+      if (browserSf.blobUrl) {
+        try {
+          URL.revokeObjectURL(browserSf.blobUrl);
+        } catch {
+          // Ignore revoke errors
+        }
+        browserSf.blobUrl = null;
+      }
+      browserSf.readyPromise = null;
+      browserSf.supportsUciElo = false;
+      browserSf.minElo = 1350;
+      browserSf.maxElo = 2850;
+      browserSf.needsNewGame = true;
+      browserSf.commandInFlight = false;
+    }
+
+    function abortStockfishRequest() {
+      if (state.sfAbortController) {
+        try {
+          state.sfAbortController.abort();
+        } catch {
+          // Ignore abort errors
+        }
+        state.sfAbortController = null;
+      }
+      const hasInFlightWorkerCommand = Boolean(
+        browserSf.commandInFlight || browserSf.pendingCancel || browserSf.listeners.size > 0
+      );
+      if (browserSf.worker && hasInFlightWorkerCommand) {
+        // Terminate the worker whenever an in-flight UCI command is cancelled so stale
+        // bestmove/readyok lines can never poison the next match.
+        disposeBrowserStockfishWorker();
+        return;
+      }
+      if (browserSf.pendingCancel) {
+        const cancelFn = browserSf.pendingCancel;
+        browserSf.pendingCancel = null;
+        cancelFn();
+      }
+    }
+
+    function waitForSfWorkerLine(predicate, timeoutMs, label) {
+      return new Promise((resolve, reject) => {
+        if (!browserSf.worker) {
+          reject(new Error("Stockfish worker not initialized"));
+          return;
+        }
+        let settled = false;
+        let timerId = null;
+
+        const cleanup = () => {
+          if (timerId !== null) {
+            clearTimeout(timerId);
+            timerId = null;
+          }
+          browserSf.listeners.delete(onLine);
+          if (browserSf.pendingCancel === onCancel) {
+            browserSf.pendingCancel = null;
+          }
+        };
+
+        const onLine = (line) => {
+          if (settled) return;
+          if (line.startsWith("__WORKER_ERROR__:")) {
+            settled = true;
+            cleanup();
+            reject(new Error(line.slice("__WORKER_ERROR__:".length) || "Browser Stockfish worker error"));
+            return;
+          }
+          if (predicate(line)) {
+            settled = true;
+            cleanup();
+            resolve(line);
+          }
+        };
+
+        const onCancel = () => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          const err = new Error("Stockfish search cancelled");
+          err.name = "AbortError";
+          reject(err);
+        };
+
+        browserSf.pendingCancel = onCancel;
+        browserSf.listeners.add(onLine);
+
+        timerId = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error(`Browser Stockfish timed out waiting for ${label}`));
+        }, timeoutMs);
+      });
+    }
+
+    async function ensureBrowserStockfishWorker() {
+      if (browserSf.worker && browserSf.readyPromise) {
+        await browserSf.readyPromise;
+        return browserSf.worker;
+      }
+      if (typeof Worker === "undefined" || typeof Blob === "undefined") {
+        throw new Error("Web Workers are unavailable in this browser");
+      }
+
+      const blobSource =
+        `try {\n` +
+        `  importScripts(${JSON.stringify(SF_CDN_URLS[0])});\n` +
+        `} catch (primaryErr) {\n` +
+        `  importScripts(${JSON.stringify(SF_CDN_URLS[1])});\n` +
+        `}\n`;
+      const blob = new Blob([blobSource], { type: "application/javascript" });
+      const blobUrl = URL.createObjectURL(blob);
+      const worker = new Worker(blobUrl);
+
+      browserSf.worker = worker;
+      browserSf.blobUrl = blobUrl;
+      browserSf.supportsUciElo = false;
+      browserSf.minElo = 1350;
+      browserSf.maxElo = 2850;
+
+      worker.onmessage = (ev) => {
+        const raw = typeof ev.data === "string" ? ev.data : String(ev.data || "");
+        for (const line of raw.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          if (trimmed.startsWith("option name UCI_Elo")) {
+            browserSf.supportsUciElo = true;
+            const minMatch = trimmed.match(/\bmin\s+(\d+)/);
+            const maxMatch = trimmed.match(/\bmax\s+(\d+)/);
+            if (minMatch) browserSf.minElo = parseInt(minMatch[1], 10);
+            if (maxMatch) browserSf.maxElo = parseInt(maxMatch[1], 10);
+          }
+          for (const fn of Array.from(browserSf.listeners)) {
+            fn(trimmed);
+          }
+        }
+      };
+
+      worker.onerror = (ev) => {
+        const msg = ev && ev.message ? ev.message : "Failed to load browser Stockfish.js";
+        const snapshot = Array.from(browserSf.listeners);
+        browserSf.listeners.clear();
+        browserSf.pendingCancel = null;
+        for (const fn of snapshot) {
+          fn(`__WORKER_ERROR__:${msg}`);
+        }
+        disposeBrowserStockfishWorker();
+      };
+
+      const initPromise = (async () => {
+        const uciOkPromise = waitForSfWorkerLine(
+          (line) => line === "uciok",
+          12000,
+          "uciok"
+        );
+        worker.postMessage("uci");
+        await uciOkPromise;
+        return worker;
+      })();
+
+      browserSf.readyPromise = initPromise;
+      try {
+        await initPromise;
+        return worker;
+      } catch (err) {
+        disposeBrowserStockfishWorker();
+        throw err;
+      }
+    }
+
+    async function computeBrowserStockfishMove(moves, elo, maxStrength, timeMs = 180) {
+      browserSf.commandInFlight = true;
+      try {
+        const worker = await ensureBrowserStockfishWorker();
+        const clampedElo = Math.max(browserSf.minElo, Math.min(browserSf.maxElo, Number(elo) || 2200));
+
+        if (maxStrength) {
+          worker.postMessage("setoption name UCI_LimitStrength value false");
+          worker.postMessage("setoption name Skill Level value 20");
+        } else {
+          worker.postMessage("setoption name UCI_LimitStrength value true");
+          worker.postMessage(`setoption name UCI_Elo value ${clampedElo}`);
+          if (!browserSf.supportsUciElo) {
+            worker.postMessage(`setoption name Skill Level value ${eloToSkillLevel(elo)}`);
+          }
+        }
+
+        if (browserSf.needsNewGame) {
+          worker.postMessage("ucinewgame");
+          browserSf.needsNewGame = false;
+        }
+
+        const readyPromise = waitForSfWorkerLine((line) => line === "readyok", 6000, "readyok");
+        worker.postMessage("isready");
+        await readyPromise;
+
+        const posCmd = moves.length ? `position startpos moves ${moves.join(" ")}` : "position startpos";
+        worker.postMessage(posCmd);
+
+        const t0 = performance.now();
+        const bestPromise = waitForSfWorkerLine((line) => line.startsWith("bestmove "), 10000, "bestmove");
+        worker.postMessage(`go movetime ${timeMs}`);
+        const bestLine = await bestPromise;
+        const elapsedMs = performance.now() - t0;
+
+        const parts = bestLine.split(/\s+/);
+        const bestUci = parts[1] || "";
+        if (!bestUci || bestUci === "(none)") {
+          return { uci: null, ms: elapsedMs, configuredElo: maxStrength ? null : clampedElo };
+        }
+        return { uci: bestUci.toLowerCase(), ms: elapsedMs, configuredElo: maxStrength ? null : clampedElo };
+      } catch (err) {
+        disposeBrowserStockfishWorker();
+        throw err;
+      } finally {
+        browserSf.commandInFlight = false;
+      }
+    }
+
+    async function requestNativeStockfishMove(moves, elo, maxStrength, signal) {
+      const res = await fetch("/api/stockfish/move", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          moves,
+          elo: maxStrength ? 3190 : elo,
+          max_strength: Boolean(maxStrength),
+          time_ms: 150,
+        }),
+        signal,
+      });
+      if (res.status === 503) {
+        const err = new Error("Native Stockfish unavailable on server");
+        err.fallbackToBrowser = true;
+        throw err;
+      }
+      if (!res.ok) {
+        throw new Error(`Stockfish API error (HTTP ${res.status})`);
+      }
+      return await res.json();
+    }
+
+    async function requestStockfishMove(runId) {
+      if (
+        runId !== state.arenaRunId ||
+        state.matchMode !== "arena" ||
+        state.gamePhase !== "playing" ||
+        state.status !== "ongoing"
+      ) {
+        return false;
+      }
+      abortStockfishRequest();
+      const seq = ++state.requestSeq;
+      const controller = new AbortController();
+      state.sfAbortController = controller;
+      state.activeThinkingSide = "stockfish";
+      state.busy = true;
+      setThinkingUI(true);
+
+      let movedUci = null;
+      const movesSnapshot = [...state.moves];
+      try {
+        let sfData = null;
+
+        if (state.stockfishAvailable) {
+          try {
+            sfData = await requestNativeStockfishMove(
+              movesSnapshot,
+              state.sfElo,
+              state.sfMaxStrength,
+              controller.signal
+            );
+            state.sfRuntimeEngine = "native";
+            if (!state.sfMaxStrength && typeof sfData.elo === "number") {
+              state.sfConfiguredElo = sfData.elo;
+            }
+            updateModeSetupUI();
+          } catch (nativeErr) {
+            if (nativeErr && nativeErr.name === "AbortError") return false;
+            if (nativeErr && nativeErr.fallbackToBrowser) {
+              state.stockfishAvailable = false;
+              state.sfRuntimeEngine = "browser";
+              state.sfConfiguredElo = null;
+              updateModeSetupUI();
+            } else {
+              throw nativeErr;
+            }
+          }
+        }
+
+        if (!sfData) {
+          if (!browserSf.worker) {
+            setMimiReaction("idle", "Booting browser Stockfish.js worker — one moment...");
+          }
+          const workerRes = await computeBrowserStockfishMove(
+            movesSnapshot,
+            state.sfElo,
+            state.sfMaxStrength,
+            180
+          );
+          if (runId !== state.arenaRunId || seq !== state.requestSeq) return false;
+          if (!state.sfMaxStrength && workerRes && typeof workerRes.configuredElo === "number") {
+            state.sfConfiguredElo = workerRes.configuredElo;
+            updateModeSetupUI();
+          }
+          if (!workerRes || !workerRes.uci) {
+            const synced = await fetchJsonWithRetry(
+              "/api/state",
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ moves: movesSnapshot }),
+                signal: controller.signal,
+              },
+              { retries: 2, delayMs: 500, shouldAbort: () => seq !== state.requestSeq || runId !== state.arenaRunId }
+            );
+            if (!synced || runId !== state.arenaRunId || seq !== state.requestSeq) return false;
+            state.fen = synced.fen;
+            state.turn = synced.turn;
+            state.status = synced.status;
+            state.winner = synced.winner;
+            state.inCheck = synced.in_check;
+            state.legalMoves = synced.legal_moves || [];
+            state.sanHistory = synced.san_history || state.sanHistory;
+            if (state.status !== "ongoing") {
+              if (state.gamePhase === "playing") {
+                state.gamePhase = "ended";
+              }
+              reactToGameOver();
+              return true;
+            }
+            disposeBrowserStockfishWorker();
+            state.arenaStopped = true;
+            state.arenaPaused = false;
+            state.gamePhase = "ended";
+            state.status = "stopped";
+            setMimiReaction(
+              "check",
+              "Browser Stockfish returned no legal move. Match stopped — retry or switch to You vs Mimi! (・_・;)"
+            );
+            return false;
+          }
+          const nextMoves = [...movesSnapshot, workerRes.uci];
+          const synced = await fetchJsonWithRetry(
+            "/api/state",
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ moves: nextMoves }),
+              signal: controller.signal,
+            },
+            { retries: 2, delayMs: 500, shouldAbort: () => seq !== state.requestSeq || runId !== state.arenaRunId }
+          );
+          if (!synced || runId !== state.arenaRunId || seq !== state.requestSeq) return false;
+          sfData = {
+            uci: workerRes.uci,
+            san: synced.san_history && synced.san_history.length
+              ? synced.san_history[synced.san_history.length - 1]
+              : workerRes.uci,
+            fen: synced.fen,
+            status: synced.status,
+            winner: synced.winner,
+            in_check: synced.in_check,
+            turn: synced.turn,
+            ms: workerRes.ms,
+            legal_moves: synced.legal_moves || [],
+            san_history: synced.san_history || [],
+          };
+        }
+
+        if (runId !== state.arenaRunId || seq !== state.requestSeq) return false;
+
+        if (sfData.uci) {
+          movedUci = sfData.uci;
+          state.moves.push(sfData.uci);
+          state.lastMove = sfData.uci;
+          state.mimiLastMove = null;
+        }
+        state.fen = sfData.fen;
+        state.turn = sfData.turn;
+        state.status = sfData.status;
+        state.winner = sfData.winner;
+        state.inCheck = sfData.in_check;
+        state.legalMoves = sfData.legal_moves || [];
+        state.sanHistory = sfData.san_history || state.sanHistory;
+        if (state.gamePhase === "playing" && state.status !== "ongoing") {
+          state.gamePhase = "ended";
+        }
+
+        reactToStockfishMove(sfData.san || sfData.uci || "", sfData.ms);
+        return true;
+      } catch (err) {
+        if (err && err.name === "AbortError") return false;
+        if (runId === state.arenaRunId && seq === state.requestSeq) {
+          disposeBrowserStockfishWorker();
+          state.arenaStopped = true;
+          state.arenaPaused = false;
+          state.gamePhase = "ended";
+          state.status = "stopped";
+          setMimiReaction(
+            "check",
+            `Couldn't get a Stockfish move (${err && err.message ? err.message : "offline/engine error"}). Controls unlocked — retry or switch to You vs Mimi! (・_・;)`
+          );
+        }
+        return false;
+      } finally {
+        if (state.sfAbortController === controller) {
+          state.sfAbortController = null;
+        }
+        if (seq === state.requestSeq) {
+          state.busy = false;
+          setThinkingUI(false);
+          renderBoard(movedUci);
+          renderMovesLog();
+        }
+      }
+    }
+
+    function cancelArenaTimers() {
+      if (state.arenaDelayTimerId !== null) {
+        clearTimeout(state.arenaDelayTimerId);
+        state.arenaDelayTimerId = null;
+      }
+      if (state.arenaDelayResolver) {
+        const resolveDelay = state.arenaDelayResolver;
+        state.arenaDelayResolver = null;
+        resolveDelay();
+      }
+      if (state.arenaPauseResolver) {
+        const resolvePause = state.arenaPauseResolver;
+        state.arenaPauseResolver = null;
+        resolvePause();
+      }
+    }
+
+    function waitArenaDelay(ms, runId) {
+      if (ms <= 0) return Promise.resolve();
+      return new Promise((resolve) => {
+        if (runId !== state.arenaRunId || state.arenaStopped) {
+          resolve();
+          return;
+        }
+        state.arenaDelayResolver = resolve;
+        state.arenaDelayTimerId = setTimeout(() => {
+          state.arenaDelayTimerId = null;
+          state.arenaDelayResolver = null;
+          resolve();
+        }, ms);
+      });
+    }
+
+    function waitWhileArenaPaused(runId) {
+      if (!state.arenaPaused) return Promise.resolve();
+      return new Promise((resolve) => {
+        if (!state.arenaPaused || runId !== state.arenaRunId || state.arenaStopped) {
+          resolve();
+          return;
+        }
+        state.arenaPauseResolver = resolve;
+      });
+    }
+
+    function abortArenaLoop() {
+      state.arenaRunId++;
+      state.requestSeq++;
+      state.arenaPaused = false;
+      state.arenaStopped = true;
+      cancelArenaTimers();
+      abortActiveMoveRequest();
+      abortStockfishRequest();
+    }
+
+    function toggleArenaPause() {
+      if (state.matchMode !== "arena" || state.gamePhase !== "playing") return;
+      state.arenaPaused = !state.arenaPaused;
+      if (!state.arenaPaused) {
+        if (state.arenaPauseResolver) {
+          const resolvePause = state.arenaPauseResolver;
+          state.arenaPauseResolver = null;
+          resolvePause();
+        }
+        setMimiReaction("idle", `Back on! ${getArenaMatchupLabel()} resumes~ (✧ω✧)`);
+      } else if (state.busy) {
+        setMimiReaction("idle", "Pausing right after this move finishes~ ( ･ᴗ･ )");
+      } else {
+        setMimiReaction("idle", "Match paused~ Hit Resume whenever you want to keep watching! ( ･ᴗ･ )");
+      }
+      syncPhaseUI();
+    }
+
+    function stopArenaMatch() {
+      if (state.matchMode !== "arena" || state.gamePhase !== "playing") return;
+      abortArenaLoop();
+      cancelPieceAnimations();
+      clearLiveThinkingState();
+      state.busy = false;
+      state.thinking = false;
+      state.gamePhase = "ended";
+      state.status = "stopped";
+      state.legalMoves = [];
+      state.selectedSq = null;
+      setThinkingUI(false);
+      renderCandidates(state.lastTopK, state.mimiLastMove);
+      setMimiReaction("draw", "Match stopped! Tweak Mimi's tier or Stockfish Elo, or click New Watch Match. ( ˙꒳​˙ )");
+      syncPhaseUI();
+      renderBoard();
+    }
+
+    async function runArenaLoop() {
+      const runId = ++state.arenaRunId;
+      state.arenaStopped = false;
+      const isRunActive = () => (
+        runId === state.arenaRunId &&
+        state.matchMode === "arena" &&
+        state.gamePhase === "playing" &&
+        !state.arenaStopped
+      );
+
+      if (!state.arenaPaused) {
+        setMimiReaction(
+          "idle",
+          `Arena live! ${getArenaMatchupLabel()} — let's see what happens~ (✧ω✧)`
+        );
+      }
+      syncPhaseUI();
+
+      while (isRunActive() && state.status === "ongoing") {
+        if (state.arenaPaused) {
+          syncPhaseUI();
+          await waitWhileArenaPaused(runId);
+          if (!isRunActive() || state.status !== "ongoing") break;
+        }
+
+        const mimiColor = getMimiColor();
+        const isMimiTurn = state.turn === mimiColor;
+        let stepOk = false;
+
+        if (isMimiTurn) {
+          stepOk = await requestMimiMove();
+        } else {
+          stepOk = await requestStockfishMove(runId);
+        }
+
+        if (!stepOk) {
+          if (isRunActive() && state.status === "ongoing") {
+            state.gamePhase = "ended";
+            state.status = "stopped";
+            syncPhaseUI();
+          }
+          break;
+        }
+
+        if (!isRunActive()) break;
+        if (state.status !== "ongoing") {
+          state.gamePhase = "ended";
+          reactToGameOver();
+          syncPhaseUI();
+          break;
+        }
+
+        if (state.arenaPaused) {
+          setMimiReaction("idle", "Match paused~ Hit Resume whenever you want to keep watching! ( ･ᴗ･ )");
+          syncPhaseUI();
+          await waitWhileArenaPaused(runId);
+          if (!isRunActive() || state.status !== "ongoing") break;
+        }
+
+        const delayMs = isMimiTurn ? Math.min(250, state.arenaPaceMs) : state.arenaPaceMs;
+        await waitArenaDelay(delayMs, runId);
+      }
     }
 
     function nudgeStartGameButton() {
       startGameBtn.classList.remove("nudge");
       void startGameBtn.offsetWidth;
       startGameBtn.classList.add("nudge");
-      setMimiReaction("idle", "Pick your color and difficulty, then click Start Game!");
+      if (state.matchMode === "arena") {
+        setMimiReaction("idle", "Pick Mimi's tier and Stockfish Elo, then click Start Watch Match!");
+      } else {
+        setMimiReaction("idle", "Pick your color and difficulty, then click Start Game!");
+      }
     }
 
     async function onSquareClick(sq, pieces, targetMap) {
@@ -4000,6 +5103,7 @@
         nudgeStartGameButton();
         return;
       }
+      if (state.matchMode === "arena") return;
       if (state.gamePhase !== "playing" || state.busy || state.status !== "ongoing" || state.turn !== state.humanColor) return;
 
       if (targetMap.has(sq)) {
@@ -4087,12 +5191,21 @@
 
     function buildPgn() {
       const today = new Date().toISOString().slice(0, 10).replaceAll("-", ".");
-      const whiteName = state.humanColor === "white" ? "You" : "Mimi";
-      const blackName = state.humanColor === "black" ? "You" : "Mimi";
+      let whiteName;
+      let blackName;
+      if (state.matchMode === "arena") {
+        const mimiName = `Mimi (${getTierLabel()})`;
+        const sfName = `Stockfish (${getSfEloLabel()})`;
+        whiteName = state.arenaMimiColor === "white" ? mimiName : sfName;
+        blackName = state.arenaMimiColor === "black" ? mimiName : sfName;
+      } else {
+        whiteName = state.humanColor === "white" ? "You" : "Mimi";
+        blackName = state.humanColor === "black" ? "You" : "Mimi";
+      }
       let result = "*";
       if (state.status === "checkmate" || state.status === "resigned") {
         result = state.winner === "white" ? "1-0" : "0-1";
-      } else if (state.status !== "ongoing") {
+      } else if (state.status !== "ongoing" && state.status !== "stopped") {
         result = "1/2-1/2";
       }
 
@@ -4145,14 +5258,61 @@
       candArrowsBtn.textContent = state.showMoveArrow ? "Move Arrow: On" : "Move Arrow: Off";
     }
 
-    function selectHumanColor(humanColor) {
+    function selectHumanColor(selectedColor) {
       if (state.gamePhase !== "setup") return;
-      state.humanColor = humanColor;
-      state.flipped = humanColor === "black";
-      playWhiteBtn.classList.toggle("active", humanColor === "white");
-      playBlackBtn.classList.toggle("active", humanColor === "black");
-      sideSummary.textContent = humanColor === "white" ? "You: White" : "You: Black";
+      if (state.matchMode === "arena") {
+        state.arenaMimiColor = selectedColor;
+        state.flipped = selectedColor === "black";
+      } else {
+        state.humanColor = selectedColor;
+        state.flipped = selectedColor === "black";
+      }
+      updateModeSetupUI();
       renderBoard();
+    }
+
+    function selectMatchMode(mode) {
+      if (state.gamePhase !== "setup") return;
+      const nextMode = mode === "arena" ? "arena" : "human";
+      if (state.matchMode === nextMode) return;
+      state.matchMode = nextMode;
+      state.flipped = nextMode === "arena"
+        ? state.arenaMimiColor === "black"
+        : state.humanColor === "black";
+      updateModeSetupUI();
+      syncPhaseUI();
+      renderBoard();
+      if (nextMode === "arena") {
+        setMimiReaction(
+          "idle",
+          `Spectator Arena ready! ${getArenaMatchupLabel()} — click Start Watch Match to watch live!`
+        );
+      } else {
+        setMimiReaction("idle", "Pick your color and difficulty, then click Start Game!");
+      }
+    }
+
+    function selectSfElo(rawValue) {
+      if (state.gamePhase !== "setup") return;
+      if (String(rawValue).toLowerCase() === "max") {
+        state.sfMaxStrength = true;
+      } else {
+        const parsed = parseInt(rawValue, 10);
+        if (!Number.isFinite(parsed)) return;
+        state.sfMaxStrength = false;
+        state.sfElo = parsed;
+      }
+      state.sfConfiguredElo = null;
+      updateModeSetupUI();
+      syncPhaseUI();
+    }
+
+    function selectArenaPace(paceMs) {
+      if (state.gamePhase !== "setup") return;
+      const parsed = parseInt(paceMs, 10);
+      if (!Number.isFinite(parsed)) return;
+      state.arenaPaceMs = parsed;
+      updateModeSetupUI();
     }
 
     async function beginGame() {
@@ -4163,10 +5323,39 @@
       if (state.gamePhase !== "setup") return;
       state.gamePhase = "playing";
       state.selectedSq = null;
+      state.arenaPaused = false;
+      state.arenaStopped = false;
+      browserSf.needsNewGame = true;
       syncPhaseUI();
 
-      const ok = await syncState();
-      if (!ok) return;
+      let ok = false;
+      try {
+        ok = await syncState();
+      } catch {
+        if (state.gamePhase === "playing") {
+          state.gamePhase = "setup";
+          state.arenaPaused = false;
+          state.arenaStopped = false;
+          setMimiReaction("check", "Couldn't reach the server to start the match. Try again? (・_・;)");
+          syncPhaseUI();
+        }
+        return;
+      }
+      if (!ok) {
+        if (state.gamePhase === "playing") {
+          state.gamePhase = "setup";
+          state.arenaPaused = false;
+          state.arenaStopped = false;
+          syncPhaseUI();
+        }
+        return;
+      }
+      if (state.gamePhase !== "playing") return;
+
+      if (state.matchMode === "arena") {
+        runArenaLoop();
+        return;
+      }
 
       if (state.humanColor === "black") {
         setMimiReaction("thinking", "I'll open as White — give me a second...");
@@ -4178,12 +5367,14 @@
 
     async function startNewGame(humanColor = state.humanColor) {
       closeResignModal();
-      abortActiveMoveRequest();
+      abortArenaLoop();
       cancelPieceAnimations();
       clearLiveThinkingState({ clearExperts: true });
       state.gamePhase = "setup";
       state.humanColor = humanColor;
-      state.flipped = humanColor === "black";
+      state.flipped = state.matchMode === "arena"
+        ? state.arenaMimiColor === "black"
+        : humanColor === "black";
       state.moves = [];
       state.sanHistory = [];
       state.selectedSq = null;
@@ -4191,6 +5382,11 @@
       state.mimiLastMove = null;
       state.lastTopK = [];
       state.busy = false;
+      state.arenaPaused = false;
+      state.arenaStopped = false;
+      state.sfConfiguredElo = null;
+      state.activeThinkingSide = "mimi";
+      browserSf.needsNewGame = true;
       setThinkingUI(false);
 
       mimiMs.textContent = "-- ms";
@@ -4203,15 +5399,19 @@
       renderExpertsPanel();
       resetThoughtTree();
 
-      playWhiteBtn.classList.toggle("active", humanColor === "white");
-      playBlackBtn.classList.toggle("active", humanColor === "black");
-      sideSummary.textContent = humanColor === "white" ? "You: White" : "You: Black";
-
+      updateModeSetupUI();
       syncPhaseUI();
       const ok = await syncState();
       if (!ok) return;
 
-      setMimiReaction("idle", "Pick your color and difficulty, then click Start Game!");
+      if (state.matchMode === "arena") {
+        setMimiReaction(
+          "idle",
+          `Spectator Arena ready! ${getArenaMatchupLabel()} — click Start Watch Match to watch live!`
+        );
+      } else {
+        setMimiReaction("idle", "Pick your color and difficulty, then click Start Game!");
+      }
     }
 
     async function checkHealth() {
@@ -4221,6 +5421,8 @@
         const res = await fetch("/api/health");
         const data = await res.json();
         state.brain = data.brain || null;
+        state.stockfishAvailable = Boolean(data && data.stockfish_available);
+        state.sfRuntimeEngine = state.stockfishAvailable ? "native" : "browser";
         if (data.model_loaded) {
           dot.className = "dot live";
           label.textContent = "Mimi Ready";
@@ -4247,16 +5449,36 @@
         }
       } catch {
         state.brain = null;
+        state.stockfishAvailable = false;
+        state.sfRuntimeEngine = "browser";
         dot.className = "dot";
         label.textContent = "Offline";
         modelModeChip.textContent = "Offline";
         brainBadge.textContent = "Offline";
       }
+      updateModeSetupUI();
       renderExpertsPanel();
       updateParamsDisplay();
     }
 
     // Event bindings
+    modeHumanBtn.addEventListener("click", () => selectMatchMode("human"));
+    modeArenaBtn.addEventListener("click", () => selectMatchMode("arena"));
+
+    document.querySelectorAll("[data-sf-elo]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (state.gamePhase !== "setup") return;
+        selectSfElo(btn.getAttribute("data-sf-elo"));
+      });
+    });
+
+    document.querySelectorAll("[data-arena-pace]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        if (state.gamePhase !== "setup") return;
+        selectArenaPace(btn.getAttribute("data-arena-pace"));
+      });
+    });
+
     document.querySelectorAll("[data-style]").forEach((btn) => {
       btn.addEventListener("click", () => {
         if (state.gamePhase !== "setup") return;
@@ -4267,6 +5489,8 @@
     document.getElementById("newGameBtn").addEventListener("click", () => startNewGame(state.humanColor));
     undoBtn.addEventListener("click", undoMove);
     resignBtn.addEventListener("click", openResignModal);
+    arenaPauseBtn.addEventListener("click", toggleArenaPause);
+    arenaStopBtn.addEventListener("click", stopArenaMatch);
     resignCancelBtn.addEventListener("click", () => closeResignModal(true));
     resignConfirmBtn.addEventListener("click", () => {
       closeResignModal(false);
@@ -4394,6 +5618,7 @@
     })();
 
     // Boot
+    window.addEventListener("beforeunload", disposeBrowserStockfishWorker);
     state.showMoveArrow = safeGetStorage(STORAGE_ARROWS_KEY, "1") !== "0";
     updateMoveArrowButton();
     updateMimiAvatar();

@@ -535,3 +535,157 @@ def test_move_stream_terminal_and_illegal(client: TestClient) -> None:
     )
     assert malformed_resp.status_code == 400
 
+
+def test_challenge_depth6_skips_ply1_batch_and_streams_v3_experts(
+    client: TestClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Challenge depth>=6 passes ply1_priors=None, skips extra NN passes non-streaming, and probes once in SSE."""
+    base = _make_tiny_decoder(seed=3036)
+    growing = GrowingLoopedDecoder(base, top_k=2, freeze_base=True)
+
+    start_tokens = torch.tensor([[BOS_ID, WHITE_WIN_ID]], dtype=torch.long)
+    proto = growing.board_embedding(start_tokens)[0]
+    expert = growing.spawn_expert(
+        prototype=proto,
+        threshold=-0.5,
+        rank=4,
+        alpha=4.0,
+        name="challenge_specialist",
+        generation=1,
+        n_samples=16,
+    )
+    with torch.no_grad():
+        for adapter in expert.adapters.values():
+            adapter.gate_up.lora_B.fill_(0.05)
+            adapter.down.lora_B.fill_(0.05)
+
+    ckpt_path = tmp_path / "tiny_v3_challenge.pt"
+    save_v3_checkpoint(growing, ckpt_path, meta={"mode": "uci", "step": 100, "generation": 1})
+
+    loaded_model, meta = load_checkpoint(ckpt_path, device="cpu")
+    app_module.state.model = loaded_model
+    app_module.state.meta = meta
+    app_module.state.model_path = ckpt_path
+
+    monkeypatch.setenv("MIMI_CHALLENGE_SOFT_TIME_S", "0.05")
+    monkeypatch.setenv("MIMI_CHALLENGE_HARD_TIME_S", "0.15")
+
+    search_calls: list[dict[str, Any]] = []
+    orig_search_position = app_module.search_position
+
+    def _spy_search_position(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        search_calls.append(
+            {
+                "ply1_priors": kwargs.get("ply1_priors"),
+                "search_experts": kwargs.get("search_experts"),
+                "on_progress": kwargs.get("on_progress"),
+            }
+        )
+        kwargs["min_depth"] = 1
+        return orig_search_position(*args, **kwargs)
+
+    monkeypatch.setattr(app_module, "search_position", _spy_search_position)
+
+    fwd_calls = 0
+    embed_calls = 0
+    orig_fwd = loaded_model.forward_with_routing
+    orig_embed = loaded_model.board_embedding
+
+    def _spy_fwd(*args: Any, **kwargs: Any):
+        nonlocal fwd_calls
+        fwd_calls += 1
+        return orig_fwd(*args, **kwargs)
+
+    def _spy_embed(*args: Any, **kwargs: Any):
+        nonlocal embed_calls
+        embed_calls += 1
+        return orig_embed(*args, **kwargs)
+
+    monkeypatch.setattr(loaded_model, "forward_with_routing", _spy_fwd)
+    monkeypatch.setattr(loaded_model, "board_embedding", _spy_embed)
+
+    payload = {
+        "moves": [],
+        "mimi_color": "white",
+        "loops": 4,
+        "temp": 0.0,
+        "depth": 6,
+        "beam": 3,
+    }
+
+    # 1. Non-streaming /api/move: only root forward pass (0 extra NN passes in _challenge_hybrid_search).
+    sync_resp = client.post("/api/move", json=payload)
+    assert sync_resp.status_code == 200
+    assert fwd_calls == 1
+    assert embed_calls == 0
+    assert len(search_calls) == 1
+    assert search_calls[0]["ply1_priors"] is None
+    assert search_calls[0]["on_progress"] is None
+
+    # 2. Streaming /api/move/stream: root forward + 1 lightweight probe, search_experts populated.
+    fwd_calls = 0
+    embed_calls = 0
+    stream_resp = client.post("/api/move/stream", json=payload)
+    assert stream_resp.status_code == 200
+    assert fwd_calls == 1
+    assert embed_calls == 1
+    assert len(search_calls) == 2
+    assert search_calls[1]["ply1_priors"] is None
+    assert isinstance(search_calls[1]["search_experts"], list)
+    assert len(search_calls[1]["search_experts"]) >= 1
+
+    events = _parse_sse_events(stream_resp.text)
+    assert events[0][0] == "start"
+    assert events[-1][0] == "done"
+    progress_events = [ev for name, ev in events if name == "progress"]
+    assert len(progress_events) >= 1
+    assert any(ev.get("search_experts") for ev in progress_events)
+    done_ev = events[-1][1]
+    assert isinstance(done_ev["search_experts"], list) and len(done_ev["search_experts"]) >= 1
+    assert done_ev["search_experts"][0]["name"] == "challenge_specialist"
+    assert done_ev["search_experts"][0]["hits"] >= 2
+    assert done_ev["search_experts"][0]["max_gate"] > 0.0
+
+
+def test_challenge_default_time_budget_is_3_5s_soft_5_5s_hard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Challenge hybrid search defaults to 3.5s soft / 5.5s hard when env vars are unset."""
+    monkeypatch.delenv("MIMI_CHALLENGE_SOFT_TIME_S", raising=False)
+    monkeypatch.delenv("MIMI_CHALLENGE_HARD_TIME_S", raising=False)
+
+    captured: dict[str, Any] = {}
+
+    def _stub_search_position(board: chess.Board, **kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        mv = next(iter(board.legal_moves))
+        return {
+            "best_move": mv,
+            "best_uci": mv.uci(),
+            "score_cp": 0.0,
+            "pv": [board.san(mv)],
+            "pv_uci": [mv.uci()],
+            "nodes": 1,
+            "depth": 1,
+            "root_children": [],
+        }
+
+    monkeypatch.setattr(app_module, "search_position", _stub_search_position)
+    board = chess.Board()
+    app_module._challenge_hybrid_search(
+        board=board,
+        move_history=[],
+        mimi_color="white",
+        loops=4,
+        depth=6,
+        beam=3,
+        root_candidates=[(chess.Move.from_uci("e2e4"), 0.5)],
+        root_priors={"e2e4": 0.5},
+        max_time_s=20.0,
+    )
+    assert captured["soft_time_s"] == pytest.approx(3.5, abs=1e-6)
+    assert captured["hard_time_s"] == pytest.approx(5.5, abs=1e-6)
+
+
