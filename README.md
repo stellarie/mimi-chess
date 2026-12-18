@@ -4,7 +4,7 @@
 
 **A tiny Looped Transformer + 2890+ Elo bitboard SWAR NNUE chess engine with a Stockfish arena and cozy web UI~**
 
-English | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md)
+English | [简体中文](README.zh-CN.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md)
 
 `stellarie/mimi-chess` (≧∀≦)
 

@@ -4,7 +4,7 @@
 
 **轻量循环 Transformer + 2890+ Elo 位棋盘 SWAR NNUE 国际象棋引擎，内置 Stockfish 对弈竞技场与交互式网页界面~**
 
-[English](README.md) | 简体中文 | [繁體中文](README.zh-TW.md)
+[English](README.md) | 简体中文 | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md)
 
 `stellarie/mimi-chess` (≧∀≦)
 
